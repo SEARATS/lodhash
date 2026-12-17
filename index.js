@@ -3,7 +3,7 @@ import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
 import { parse, header, precisionOf, isAssembly } from "./format.js";
 import { grid, spectrum, reconstruct } from "./spectrum.js";
 import { fit, fitFlat, primitiveMesh } from "./primitives.js";
-import { assemble, pack, unpack } from "./records.js";
+import { assemble, place, pack, unpack } from "./records.js";
 import { chart, readChart, projectUVs, uvMarker } from "./uv.js";
 export { pack, unpack, pack as encodePrimitives };
 
@@ -60,6 +60,43 @@ function project(p, u, v, width, height, bits, offset) {
     const stop = Math.min(width, Math.max(start + 1, Math.ceil(right)));
     bits.fill(1, base + start, base + stop);
   }
+}
+
+// Score the actual quantized placements in three views. Trials often move
+// a single part, so rasterize each distinct placement just once per fit.
+function silhouetteScore(masks, size) {
+  const cache = new Map();
+  function coverage(part) {
+    const key = JSON.stringify(part);
+    if (cache.has(key)) return cache.get(key);
+    const profiles = new Map();
+    if (part.type === "inline") profiles.set(part.hash, reconstruct(parse(part.hash), 12));
+    const { positions, indices } = place([part], 12, profiles);
+    const views = masks.map(() => new Uint8Array(grid * grid));
+    const p = new Float64Array(9);
+    for (let i = 0; i < indices.length; i += 3) {
+      for (let j = 0; j < 9; j++) {
+        const a = j % 3;
+        const x = positions[indices[i + Math.floor(j / 3)] * 3 + a];
+        p[j] = grid * Math.max(0, Math.min(1, x / size[a] + 0.5));
+      }
+      for (let a = 0; a < 3; a++) project(p, a, (a + 1) % 3, grid, grid, views[a], 0);
+    }
+    cache.set(key, views);
+    return views;
+  }
+  return (hash) => {
+    const parts = unpack(hash).map(coverage);
+    let error = 0;
+    for (let a = 0; a < 3; a++) {
+      for (let i = 0; i < grid * grid; i++) {
+        let hit = 0;
+        for (const views of parts) hit |= views[a][i];
+        error += hit ^ masks[a][i];
+      }
+    }
+    return error;
+  };
 }
 
 const layouts = {
@@ -124,17 +161,17 @@ export function encodePreview(positions, options = {}) {
 
 function encodeInput(
   positions,
-  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision = 6 },
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits },
   split
 ) {
-  precisionOf(precision);
+  const precision = precisionOf(bits);
   if (
-    !["auto", "primitives"].includes(strategy) ||
+    !["auto", "primitives", "hybrid"].includes(strategy) ||
     !Number.isInteger(maxParts) ||
     maxParts < 1 ||
     maxParts > 10
   )
-    throw new RangeError("Expected auto or primitives with 1 to 10 parts");
+    throw new RangeError("Expected auto, hybrid or primitives with 1 to 10 parts");
   if (!Number.isInteger(bands) || bands < 3 || bands > 16)
     throw new RangeError("Expected 3 to 16 bands");
   if (!Object.hasOwn(layouts, topology)) throw new RangeError("Invalid topology");
@@ -173,7 +210,7 @@ function encodeInput(
     }
   }
   if (topology === "line-loop") draw(count - 1, 0);
-  if (strategy === "primitives" && span.filter((x) => x === 0).length === 1) {
+  if (strategy !== "auto" && span.filter((x) => x === 0).length === 1) {
     const normal = span.indexOf(0);
     const flat = fitFlat(masks[(normal + 1) % 3]);
     if (flat) return pack([{ type: flat, axis: "xyz"[normal], size }]);
@@ -181,6 +218,11 @@ function encodeInput(
   const shape = fit(masks);
   if (shape !== undefined) return header(6 + shape, size);
   if (!split) return;
+  if (strategy === "hybrid")
+    return fitRegions(masks, size, maxParts, precision, {
+      bands,
+      score: silhouetteScore(masks, size),
+    });
   const hash =
     strategy === "primitives"
       ? fitRegions(masks, size, maxParts, precision)
@@ -235,7 +277,14 @@ export function decodePreview(hash, options = {}) {
   if (data.weights)
     return { kind: "spectrum", topology: "triangles", ...reconstruct(data, detail) };
   const parts = unpack(hash);
-  if (parts.some((p) => p.type === "ref" || p.type === "inline"))
-    throw new RangeError("Use decode for mixed assemblies");
+  if (parts.some((p) => p.type === "ref")) throw new RangeError("Use decode for local parts");
+  const profiles = new Map();
+  for (const part of parts) {
+    if (part.type !== "inline" || profiles.has(part.hash)) continue;
+    const profile = parse(part.hash);
+    if (!profile.weights) throw new RangeError("Use decode for mixed assemblies");
+    profiles.set(part.hash, reconstruct(profile, detail));
+  }
+  if (profiles.size) return place(parts, detail, profiles);
   return { kind: "primitives", topology: "triangles", parts, ...primitiveMesh(parts, detail) };
 }

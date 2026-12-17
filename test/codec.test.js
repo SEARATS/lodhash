@@ -85,14 +85,14 @@ test("multiple parts are canonical and preserve relative placement", () => {
     { type: "sphere", center: [2, 0, 0] },
   ];
   const h = encodePrimitives(parts);
-  assert.equal(h.length, 17);
+  assert.equal(h.length, 13);
   assert.equal(encodePrimitives(parts.slice().reverse()), h);
   const mesh = decode(h);
   assert.equal(mesh.parts.length, 2);
   assert.equal(encode(mesh.positions, { indices: mesh.indices }), h);
   check(mesh);
   const compound = encodePrimitives([...parts, { type: "cone", flip: true, axis: "z" }]);
-  assert.equal(compound.length, 24);
+  assert.equal(compound.length, 18);
   check(decode(compound));
 });
 

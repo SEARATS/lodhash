@@ -77,8 +77,8 @@ function readBounds(symbols, bits, tag) {
   return { center, size };
 }
 
-export function pack(parts, { precision = 6 } = {}) {
-  precisionOf(precision);
+export function pack(parts, options = {}) {
+  const precision = precisionOf(options.precision);
   if (!Array.isArray(parts) || !parts.length || parts.length > 10)
     throw new RangeError("Expected 1 to 10 parts");
   const shapes = parts.map(record);
@@ -170,21 +170,31 @@ export function unpack(hash) {
 // once per assembly, even if it is placed many times.
 export async function assemble(parts, { detail = 24, load }, decode) {
   const cache = new Map();
-  const placed = [];
-  let coordinates = 0,
-    indexCount = 0;
   for (const part of parts) {
-    let mesh;
     if (part.type === "ref") {
       if (!cache.has(part.id)) {
         if (!load) throw new RangeError("Missing loader for part " + part.id);
         cache.set(part.id, await load(part.id));
       }
-      mesh = cache.get(part.id);
     } else if (part.type === "inline") {
       if (!cache.has(part.hash)) cache.set(part.hash, await decode(part.hash, { detail }));
-      mesh = cache.get(part.hash);
-    } else mesh = primitiveMesh([{ ...part, center: [0, 0, 0], size: [1, 1, 1] }], detail);
+    }
+  }
+  return place(parts, detail, cache);
+}
+
+// Self-contained cosine profiles can use the same placement path synchronously.
+export function place(parts, detail, cache) {
+  const placed = [];
+  let coordinates = 0,
+    indexCount = 0;
+  for (const part of parts) {
+    const mesh =
+      part.type === "ref"
+        ? cache.get(part.id)
+        : part.type === "inline"
+        ? cache.get(part.hash)
+        : primitiveMesh([{ ...part, center: [0, 0, 0], size: [1, 1, 1] }], detail);
     const length = mesh?.positions?.length;
     const count = mesh?.indices?.length ?? length / 3;
     if (

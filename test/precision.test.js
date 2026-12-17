@@ -37,7 +37,7 @@ test("ten shapes cost 33 to 73 characters, in canonical order", () => {
     { type: "box", center: [-2, 0, 0] },
     { type: "sphere", center: [2, 0, 0] },
   ];
-  assert.equal(pack(old), "L2_AGffNNNB4ffNNN");
+  assert.equal(pack(old, { precision: 6 }), "L2_AGffNNNB4ffNNN");
   assert.equal(unpack("L2_AGffNNNB4ffNNN").length, 2);
 });
 

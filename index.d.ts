@@ -8,7 +8,7 @@ export type Topology =
   | "triangle-fan"
   | "quads";
 export interface PackOptions {
-  /** Bits per assembly bound. Defaults to 6. */
+  /** Bits per assembly bound. Defaults to 4. */
   precision?: 2 | 3 | 4 | 5 | 6;
 }
 export interface EncodeOptions extends PackOptions {
@@ -19,7 +19,7 @@ export interface EncodeOptions extends PackOptions {
   previewOnly?: boolean;
   /** One UV pair per position. Previews approximate a single chart. */
   uvs?: ArrayLike<number>;
-  strategy?: "auto" | "primitives";
+  strategy?: "auto" | "primitives" | "hybrid";
   /** Upper bound for automatic primitive fitting, 1–10. */
   maxParts?: number;
 }
@@ -71,13 +71,15 @@ interface Triangles {
   indices: Uint32Array;
   uvs?: Float32Array;
 }
-export type Preview = Triangles & { uvMode?: "projected" } & (
-    | { kind: "spectrum" }
-    | { kind: "primitives"; parts: Primitive[] }
-  );
+export type Preview =
+  | Assembly
+  | (Triangles & { uvMode?: "projected" } & (
+        | { kind: "spectrum" }
+        | { kind: "primitives"; parts: Primitive[] }
+      ));
 export type Assembly = Triangles & {
   kind: "assembly";
-  uvMode?: "per-part";
+  uvMode?: "per-part" | "projected";
   parts: PlacedPart[];
   ranges: { start: number; count: number }[];
 };
@@ -90,7 +92,4 @@ export type EmbeddedMesh = {
   uvMode?: "exact";
 };
 export function decodePreview(hash: string, options?: { detail?: number }): Preview;
-export function decode(
-  hash: string,
-  options?: DecodeOptions
-): Promise<Preview | Assembly | EmbeddedMesh>;
+export function decode(hash: string, options?: DecodeOptions): Promise<Preview | EmbeddedMesh>;
