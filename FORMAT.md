@@ -4,14 +4,14 @@ The literal prefix `L2` introduces a sequence of six-bit symbols from the alphab
 
 ## Header
 
-Read the first symbol after the prefix as an integer H. H = 60 or 61 selects packed geometry without or with UVs, respectively. H = 62 selects a projected UV chart. H = 63 selects an assembly. These four codes dispatch immediately. Otherwise the longest axis A is H modulo 3, with X, Y and Z numbered 0–2. Its extent is 1. The next two symbols are the extents along U = (A + 1) modulo 3 and V = (A + 2) modulo 3, in units of 1/63. Both must be positive.
+Read the first symbol after the prefix as an integer H. H = 60 or 61 selects packed geometry without or with UVs, respectively. H = 62 selects a projected UV chart. H = 63 selects an assembly. These four codes and H = 12–17 dispatch immediately. H = 12–16 selects a variable-precision assembly and H = 17 selects an extended single primitive. Otherwise the longest axis A is H modulo 3, with X, Y and Z numbered 0–2. Its extent is 1. The next two symbols are the extents along U = (A + 1) modulo 3 and V = (A + 2) modulo 3, in units of 1/63. Both must be positive.
 
 The mode is floor(H / 3).
 
 | Mode | Meaning |
 | --- | --- |
 | 0–3 | Cosine profiles with two flag bits |
-| 4–5 | Reserved |
+| 4–5 | Assembly or extended primitive dispatch |
 | 6–19 | Single primitive with ID = mode − 6. Stop after the five-character header. |
 | 20 | Packet dispatch as described above |
 
@@ -44,16 +44,37 @@ For each symbol s, let q = (s − 31) / 31. Recover c = q × abs(q). Evaluate ea
 | 5–7 | Cone pointing along positive X, Y or Z |
 | 8–10 | Cone pointing along negative X, Y or Z |
 | 11–13 | Torus around X, Y or Z |
+| 14 | Icosphere |
+| 15–17 | Plane normal to X, Y or Z |
+| 18–20 | Grid normal to X, Y or Z |
+| 21–23 | Filled circle normal to X, Y or Z |
+
+After `L2R`, read selector S. For S = 0–2, generate an icosphere with major axis S and read two positive extent ratios in ascending order of the remaining axes. For S = 3–20, the shape ID is 15 + floor((S − 3) / 2). Its normal extent is zero. Of the two other axes in ascending order, (S − 3) modulo 2 selects the major axis. Read one positive ratio for the remaining extent. All ratios are in units of 1/63 and the major extent is 1. Reject trailing data.
 
 A torus has major radius 0.375 and radial tube radius 0.125 before stretching to fit its box. A single primitive is centered at the origin.
 
-## Assemblies
+## Variable-precision assemblies
+
+`L2M` through `L2Q` select P = H − 10 bits per coordinate (2–6). Read one to ten records to the end of the string. Each starts with one tag followed by P symbols. Read those symbols as a big-endian integer of 6P bits. From most to least significant, extract six P-bit values for X low, X high, Y low, Y high, Z low and Z high. With N = 2ᴾ − 1, each decoded bound is value / N − 0.5.
+
+Normalize the assembly about its bounding box center using its longest span. Round each endpoint to the nearest grid line, breaking ties toward the higher value. If both ends of a positive extent coincide after rounding, use the cell containing the midpoint. The bounds must increase strictly except along the normal of a planar primitive, where they must coincide.
+
+| Tag | Meaning |
+| --- | --- |
+| 0–23 | Primitive ID |
+| 24–25 | Inline hash with length 64 × (tag − 24) plus the next symbol |
+| 26–62 | Local reference with ID = tag − 26 |
+| 63 | Local reference with ID 37–47 in one additional symbol |
+
+The same inline payload, sorting and length rules as the original layout apply. At six bits the encoder retains the original layout whenever all built-in shapes have IDs below 14.
+
+## Original assemblies
 
 After `L2_`, consume one to ten records, with a maximum total length of 256 characters. Each starts with seven symbols for a tag, three center coordinates and three extents, in XYZ order. Tags 0–13 are primitive IDs, and tags 16–63 are local references with ID = tag − 16.
 
 Tags 14 and 15 introduce an inline hash. Read a length symbol after the seven placement symbols. The payload length is 64 × (tag − 14) plus that symbol. Read exactly that many symbols and prepend `L2` to recover the hash. Only individual triangle meshes and previews are supported. Nested assemblies are rejected. Records are sorted before concatenation. Local references need a shared loader, and their data is never in the string.
 
- Decode each center coordinate as (s − 31) / 62 with s ≤ 62. Decode each extent as s / 63 with s ≥ 1. Normalize the combined bounding box before quantizing and sort the encoded records lexicographically by ASCII value. Generate each part separately, translate it to its center and concatenate the triangles. Overlapping surfaces remain separate.
+Decode each center coordinate as (s − 31) / 62 with s ≤ 62. Decode each extent as s / 63 with s ≥ 1. Normalize the combined bounding box before quantizing and sort the encoded records lexicographically by ASCII value. Generate each part separately, translate it to its center and concatenate the triangles. Overlapping surfaces remain separate.
 
 ## Projected UV chart
 
