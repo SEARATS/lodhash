@@ -1,153 +1,145 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deflateSync } from "node:zlib";
-import { encode, decode } from "../index.js";
-import { pack, stringify, unpack } from "../format.js";
+import { encodePreview as encode, decodePreview as decode, encodePrimitives } from "../index.js";
 import { models } from "../demo/models.js";
 
-const triangle = models.Triangle();
-const options = { previewOnly: true };
-const bytes = (h) => Buffer.from(h.slice(4), "base64url");
+function check(mesh) {
+  const { positions: p, indices: t } = mesh;
+  assert.ok(p.length > 0 && t.length > 0 && p.length % 3 === 0 && t.length % 3 === 0);
+  assert.ok(p.every((v) => Number.isFinite(v) && Math.abs(v) <= 0.52));
+  assert.ok(t.every((i) => i < p.length / 3));
+  let volume = 0;
+  const edges = new Map();
+  for (let i = 0; i < t.length; i += 3) {
+    const a = t[i] * 3,
+      b = t[i + 1] * 3,
+      c = t[i + 2] * 3;
+    for (let j = 0; j < 3; j++) {
+      const u = t[i + j],
+        v = t[i + ((j + 1) % 3)],
+        key = Math.min(u, v) + "/" + Math.max(u, v);
+      edges.set(key, (edges.get(key) ?? 0) + (u < v ? 1 : -1));
+    }
+    const cross = [0, 1, 2].map((j) => {
+      const k = (j + 1) % 3,
+        l = (j + 2) % 3;
+      return (
+        (p[b + k] - p[a + k]) * (p[c + l] - p[a + l]) -
+        (p[b + l] - p[a + l]) * (p[c + k] - p[a + k])
+      );
+    });
+    assert.ok(Math.hypot(...cross) > 0);
+    volume += cross.reduce((sum, x, j) => sum + x * p[a + j], 0);
+  }
+  assert.ok([...edges.values()].every((x) => x === 0));
+  assert.ok(volume > 0);
+}
 
-test("small mesh terminates before any silhouette data", async () => {
-  const hash = await encode(triangle);
-  assert.equal(hash, "lh1_AAAAAAABAAAAAQE");
-  assert.ok(hash.length < (await encode(triangle, options)).length);
-  const result = await decode(hash);
-  assert.equal(result.kind, "mesh");
-  assert.deepEqual([...result.positions], triangle);
-  assert.deepEqual([...result.indices], [0, 1, 2]);
+test("stable short jet hash decodes without source buffers", () => {
+  const h = "L2DS6A1ShScZyQRrnSNUrTij";
+  assert.equal(encode(models.Jet()), h);
+  assert.equal(h.length, 24);
+  check(decode(h));
 });
 
-test("compressed mesh preserves original coordinates and topology", async () => {
-  for (const positions of [triangle, triangle.map((x) => x + 0.25), triangle.map((x) => x + 0.1)]) {
-    const indices = new Uint16Array(600).map((_, i) => i % 3);
-    const hash = await encode(positions, { indices, resolution: 64 });
-    assert.equal(bytes(hash)[0], 0);
-    assert.ok(bytes(hash)[1] & 128);
-    const mesh = await decode(hash);
-    assert.deepEqual([...mesh.positions], positions);
-    assert.deepEqual([...mesh.indices], [...indices]);
+test("detail changes tessellation independently of spectral budget", () => {
+  const source = models.Jet();
+  for (const bands of [3, 6, 10, 16]) {
+    const hash = encode(source, { bands });
+    assert.match(hash, /^L2[\w-]+$/);
+    assert.equal(hash.length, 6 + 3 * bands);
+    const low = decode(hash, { detail: 8 }),
+      high = decode(hash, { detail: 32 });
+    assert.ok(low.indices.length < high.indices.length);
+    check(low);
+    check(high);
   }
 });
 
-test("smaller previews win and previewOnly disables original geometry", async () => {
-  const tiny = await encode(triangle, { resolution: 1 });
-  assert.equal(tiny, await encode(triangle, { ...options, resolution: 1 }));
-  assert.equal((await decode(tiny)).kind, "preview");
-  assert.equal((await decode(await encode(triangle, options))).kind, "preview");
+test("preview-only mode never includes raw data", () => {
+  const p = models.Triangle();
+  const h = encode(p);
+  assert.equal(decode(h).kind, "spectrum");
+  assert.equal(h, encode([...p.map((v) => v * 8 + 2), 50, 50, 50], { indices: [2, 1, 0] }));
+  assert.equal(h, encode([...p, ...p]));
+  assert.throws(() => decode("lh1_AAAAAAABAAAAAQE"));
 });
 
-test("an eleven-byte preview beats an eleven-byte raw mesh on a tie", async () => {
-  const p = [0, 0, 0, 6, 0, 0, 0, 4, 4];
-  const hash = await encode(p, { resolution: 6 });
-  assert.equal(hash, "lh1_BgQE_3cMIYT_NxM");
-  assert.equal((await decode(hash)).kind, "preview");
-});
-
-test("the published jet example decodes without the source geometry", async () => {
-  const hash = "lh1_EAUP_v____7_MPAA4EKIMcb5Z4whhAAEAAeAA8AB4ABwAHyA_-D__P___8dx4AD4AP6A_wA";
-  assert.equal(await encode(models.Jet(), options), hash);
-  assert.equal((await decode(hash)).indices.length, 204 * 3);
-});
-
-test("equivalent projections ignore vertex numbering, winding and unused points", async () => {
-  const expected = await encode(triangle, options);
-  const positions = [...triangle.map((x) => x * 4 - 7), 90, 0, 1];
-  assert.equal(await encode(positions, { ...options, indices: [2, 1, 0] }), expected);
-  assert.equal(await encode([...triangle, ...triangle], options), expected);
-});
-
-test("one-cell view yields six outward-facing quads", async () => {
-  const { positions, indices } = await decode(await encode(triangle, { resolution: 1 }));
-  assert.equal(indices.length, 36);
-  for (let i = 0; i < indices.length; i += 3) {
-    const [a, b, c] = Array.from(indices.slice(i, i + 3), (j) => positions.slice(3 * j, 3 * j + 3));
-    const u = b.map((x, j) => x - a[j]),
-      v = c.map((x, j) => x - a[j]);
-    const dot = a.reduce(
-      (sum, x, j) => sum + x * (u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3]),
-      0
-    );
-    assert.equal(dot, 0.5);
-  }
-});
-
-test("flat meshes retain one cell of thickness in each orientation", async () => {
-  for (let axis = 0; axis < 3; axis++) {
-    const p = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-    p[3 + ((axis + 1) % 3)] = 1;
-    p[6 + ((axis + 2) % 3)] = 1;
-    const hash = await encode(p, options);
-    assert.equal(unpack(hash).dims[axis], 1);
-    const { positions } = await decode(hash);
-    assert.ok(positions.every((x, i) => i % 3 !== axis || Math.abs(x) === 1 / 32));
-  }
-});
-
-test("actual preview meshes are bounded, URL-safe and have valid triangles", async () => {
-  for (const make of [models.Jet, models.Ring]) {
-    const source = make();
-    for (const resolution of [8, 16, 32, 64]) {
-      const hash = await encode(source, { resolution });
-      assert.match(hash, /^lh1_[\w-]+$/);
-      assert.ok(hash.length <= 8 + Math.ceil((3 * resolution ** 2) / 6));
-      const { kind, positions, indices } = await decode(hash);
-      assert.equal(kind, "preview");
-      assert.ok(positions.every((v) => Math.abs(v) <= 0.5));
-      assert.ok(indices.length && indices.length % 3 === 0);
-      assert.ok(indices.every((i) => i < positions.length / 3));
+test("single primitives auto-fit from indexed geometry", () => {
+  for (const type of ["box", "sphere", "ellipsoid", "cylinder", "cone", "torus"]) {
+    for (const axis of ["x", "y", "z"]) {
+      const h = encodePrimitives([
+        { type, axis, size: type === "ellipsoid" ? [2, 3, 1] : [1, 1, 1] },
+      ]);
+      const mesh = decode(h);
+      assert.equal(h.length, 5);
+      check(mesh);
+      assert.equal(encode(mesh.positions, { indices: mesh.indices }), h);
     }
   }
 });
 
-test("both bitstream representations round trip, including partial bytes", () => {
-  for (const dims of [
-    [1, 1, 1],
-    [5, 7, 3],
-    [64, 64, 64],
+test("multiple parts are canonical and preserve relative placement", () => {
+  const parts = [
+    { type: "box", center: [-2, 0, 0] },
+    { type: "sphere", center: [2, 0, 0] },
+  ];
+  const h = encodePrimitives(parts);
+  assert.equal(h.length, 17);
+  assert.equal(encodePrimitives(parts.slice().reverse()), h);
+  const mesh = decode(h);
+  assert.equal(mesh.parts.length, 2);
+  assert.equal(encode(mesh.positions, { indices: mesh.indices }), h);
+  check(mesh);
+  const compound = encodePrimitives([...parts, { type: "cone", flip: true, axis: "z" }]);
+  assert.equal(compound.length, 24);
+  check(decode(compound));
+});
+
+test("all input topologies accept indexed and sequential geometry", () => {
+  const p = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0];
+  for (const topology of [
+    "points",
+    "lines",
+    "line-loop",
+    "line-strip",
+    "triangles",
+    "triangle-strip",
+    "triangle-fan",
+    "quads",
   ]) {
-    const [x, y, z] = dims;
-    const bits = new Uint8Array(x * y + y * z + z * x);
-    for (const pattern of [(i) => i % 2, () => 1, (i) => +(i % 171 < 140)]) {
-      const input = bits.map((_, i) => pattern(i));
-      assert.deepEqual(unpack(stringify(pack(dims, input))), { dims, bits: input });
-    }
+    const list = topology === "triangles" ? p.slice(0, 9) : p;
+    const indices = Array.from({ length: list.length / 3 }, (_, i) => i);
+    const h = encode(list, { topology });
+    assert.equal(encode(p, { topology, indices }), h);
+    check(decode(h, { detail: 8 }));
   }
+  assert.equal(encode(p, { topology: "quads" }), encode(p, { indices: [0, 1, 2, 0, 2, 3] }));
 });
 
-test("invalid triangles and malformed, oversized or truncated strings fail", async () => {
-  for (const p of [[], [1, 2, 3], triangle.map(() => 0), [...triangle.slice(0, 8), NaN]]) {
-    await assert.rejects(encode(p), RangeError);
-  }
+test("invalid inputs and invalid packets are rejected", () => {
+  for (const p of [[], [1, 2, 3], [NaN, 0, 1, 2, 3, 4, 5, 6, 7]]) assert.throws(() => encode(p));
   for (const indices of [
-    [0, 1, 9],
-    [1, 2],
-    [1, 0, 0.5],
-    [-1, 1, 0],
-  ]) {
-    await assert.rejects(encode(triangle, { indices }), RangeError);
-  }
-  for (const resolution of [-1, 0, 1.5, 65]) await assert.rejects(encode(triangle, { resolution }));
-  const hash = await encode(triangle, options);
-  for (const bad of [
+    [-1, 1, 2],
+    [0, 1, 3],
+    [0, 1, 0.5],
+  ])
+    assert.throws(() => encode(models.Triangle(), { indices }));
+  for (const bands of [2, 17, 3.5]) assert.throws(() => encode(models.Triangle(), { bands }));
+  for (const h of [
     null,
     "",
-    "lh2_AAAA",
-    hash.slice(0, -1),
-    hash + "=",
-    "lh1_" + "A".repeat(3000),
-    stringify([65, 1, 1, 7]),
-    stringify([1, 1, 1, 0]),
-    stringify([0, 3, 0, 0]),
-    stringify([0, 4, 255, 255, 255, 255]),
-    stringify([0, 128, 1, 1, 1]),
-  ]) {
-    await assert.rejects(decode(bad));
-  }
-});
-
-test("decompression budget is enforced on the expanded stream", async () => {
-  const bomb = deflateSync(Buffer.alloc((1 << 20) + 1));
-  await assert.rejects(decode(stringify([0, 128, ...bomb])), /exceeds size limit/);
+    "L2",
+    "L2___",
+    "L2S__A",
+    "L2AA_",
+    "L2S_!",
+    "L2A__D_________",
+    "L2" + "Z".repeat(120),
+  ])
+    assert.throws(() => decode(h));
+  assert.throws(() => encodePrimitives([]));
+  assert.throws(() => encodePrimitives(Array(11).fill({ type: "box" })));
+  assert.throws(() => encodePrimitives([{ type: "bogus" }]));
+  assert.throws(() => decode("L2S__", { detail: 65 }));
 });

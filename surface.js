@@ -1,60 +1,54 @@
-// Sweep the boundaries between adjacent slices. A signed cell records which
-// way its exposed face points. Merge adjacent faces before emitting triangles.
-export function surface(cells, dims) {
-  const scale = Math.max(...dims);
-  const stride = [1, dims[0], dims[0] * dims[1]];
+// Join counterclockwise rings around an axis. At a pole all segments share
+// one vertex so a cone tip or sphere pole has no zero-area triangles.
+export function loft(axis, segments, steps, point, closed = false) {
   const positions = [],
-    indices = [];
-  const mask = new Int8Array(scale * scale);
-
-  for (let axis = 0; axis < 3; axis++) {
-    const u = (axis + 1) % 3,
-      v = (axis + 2) % 3;
-    const w = dims[u],
-      h = dims[v];
-    const point = [0, 0, 0];
-    function vertex(x, y) {
-      point[u] = (x - w / 2) / scale;
-      point[v] = (y - h / 2) / scale;
-      positions.push(...point);
+    indices = [],
+    rings = [];
+  const u = (axis + 1) % 3,
+    v = (axis + 2) % 3;
+  function vertex([height, x, y]) {
+    const p = [0, 0, 0];
+    p[axis] = height;
+    p[u] = x;
+    p[v] = y;
+    positions.push(...p);
+    return positions.length / 3 - 1;
+  }
+  for (let i = 0; i < (closed ? steps : steps + 1); i++) {
+    const t = i / steps;
+    const [h, x, y] = point(t, 0),
+      [, oppositeX, oppositeY] = point(t, Math.PI);
+    const ring = [];
+    if (Math.hypot(x - oppositeX, y - oppositeY) < 1e-10) {
+      ring.push(vertex([h, 0, 0]));
+    } else {
+      for (let j = 0; j < segments; j++) ring.push(vertex(point(t, (j * 2 * Math.PI) / segments)));
     }
-
-    for (let k = 0; k <= dims[axis]; k++) {
-      point[axis] = (k - dims[axis] / 2) / scale;
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const at = k * stride[axis] + x * stride[u] + y * stride[v];
-          const before = k > 0 ? cells[at - stride[axis]] : 0;
-          const after = k < dims[axis] ? cells[at] : 0;
-          mask[y * w + x] = before - after;
-        }
-      }
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const side = mask[y * w + x];
-          if (!side) continue;
-          let right = x + 1;
-          while (right < w && mask[y * w + right] === side) right++;
-          let bottom = y;
-          rows: while (bottom < h) {
-            for (let i = x; i < right; i++) {
-              if (mask[bottom * w + i] !== side) break rows;
-            }
-            mask.fill(0, bottom * w + x, bottom * w + right);
-            bottom++;
-          }
-
-          const n = positions.length / 3;
-          vertex(x, y);
-          vertex(right, y);
-          vertex(right, bottom);
-          vertex(x, bottom);
-          if (side > 0) indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
-          else indices.push(n, n + 2, n + 1, n, n + 3, n + 2);
-        }
-      }
+    rings.push(ring);
+  }
+  for (let i = 0; i < steps; i++) {
+    const a = rings[i],
+      b = rings[(i + 1) % rings.length];
+    for (let j = 0; j < segments; j++) {
+      const k = (j + 1) % segments;
+      if (a.length > 1) indices.push(a[j], a[k], b[j % b.length]);
+      if (b.length > 1) indices.push(a[k % a.length], b[k], b[j]);
     }
   }
+  // The cross-sections are star-shaped around their midpoint.
+  if (!closed)
+    for (const end of [0, 1]) {
+      const ring = rings[end * steps];
+      if (ring.length === 1) continue;
+      const [h, x, y] = point(end, 0),
+        [, oppositeX, oppositeY] = point(end, Math.PI);
+      const center = vertex([h, (x + oppositeX) / 2, (y + oppositeY) / 2]);
+      for (let j = 0; j < segments; j++) {
+        const a = ring[j],
+          b = ring[(j + 1) % segments];
+        if (end) indices.push(center, a, b);
+        else indices.push(center, b, a);
+      }
+    }
   return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
 }

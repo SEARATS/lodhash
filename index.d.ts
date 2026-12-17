@@ -1,18 +1,46 @@
+export type Topology =
+  | "points"
+  | "lines"
+  | "line-strip"
+  | "line-loop"
+  | "triangles"
+  | "triangle-strip"
+  | "triangle-fan"
+  | "quads";
 export interface EncodeOptions {
-  /** Optional triangle indices. Without these, each nine coordinates form a triangle. */
   indices?: ArrayLike<number>;
-  /** Grid cells along the longest axis, from 1 to 64. Defaults to 16. */
-  resolution?: number;
-  /** Never embed original geometry, even when smaller than the preview. */
+  topology?: Topology;
+  /** Cosine terms per curve, 3–16. Defaults to 6. */
+  bands?: number;
   previewOnly?: boolean;
 }
-
-/** Encode XYZ triangles into a URL-safe preview or smaller lossless mesh. */
+type Vec3 = [number, number, number];
+export interface Primitive {
+  type: "box" | "sphere" | "ellipsoid" | "cylinder" | "cone" | "torus";
+  center?: Vec3;
+  /** Full XYZ extents, not radii. */
+  size?: Vec3;
+  axis?: "x" | "y" | "z";
+  /** Cone points toward the negative end of its axis. */
+  flip?: boolean;
+}
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
-
-/** Previews are centered and unit-long. Embedded meshes retain source coordinates. */
-export function decode(hash: string): Promise<{
-  kind: "preview" | "mesh";
-  positions: Float32Array | Float64Array;
-  indices: Uint32Array;
-}>;
+export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
+export function encodePrimitives(parts: readonly Primitive[]): string;
+export type Preview = { topology: "triangles"; positions: Float32Array; indices: Uint32Array } & (
+  | { kind: "spectrum" }
+  | { kind: "primitives"; parts: Primitive[] }
+);
+export function decodePreview(hash: string, options?: { detail?: number }): Preview;
+export function decode(
+  hash: string,
+  options?: { detail?: number }
+): Promise<
+  | Preview
+  | {
+      kind: "mesh";
+      topology: Topology;
+      positions: Float32Array | Float64Array;
+      indices: Uint32Array;
+    }
+>;

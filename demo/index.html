@@ -1,110 +1,221 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LodHash · Mesh preview</title>
-<style>
-  :root { color-scheme:dark; font:16px system-ui; color:#e7eef6; background:#0c121a }
-  body { max-width:1000px; margin:4vh auto; padding:0 4vw }
-  h1 { letter-spacing:-.055em; margin:0; font-size:2.15rem }
-  p,label,small { color:#a6b8cd }
-  header,section,nav { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap }
-  nav { gap:1.4rem }
-  select,button { background:#1a2a3b; color:#e7eef6; border:1px solid #354456; padding:8px 14px; border-radius:6px; font:inherit }
-  input { accent-color:#6de5c3; vertical-align:middle }
-  output { display:inline-block; color:#6de5c3; min-width:2ch; font-variant-numeric:tabular-nums }
-  figure { margin:0; flex:1 1 260px; border:1px solid #283548; border-radius:12px; overflow:hidden; background:#121d29 }
-  canvas { display:block; width:100%; aspect-ratio:1; cursor:grab; touch-action:none; background-image:radial-gradient(#263545 .8px,transparent 1px); background-size:20px 20px }
-  canvas:active {cursor:grabbing}
-  figcaption { padding:15px 20px; background:#172433; display:flex; justify-content:space-between; align-items:center }
-  pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.95rem; line-height:1.5; color:#6de5c3; user-select:all }
-  footer { margin-top:1.2rem }
-</style>
-<header>
-  <h1>LodHash</h1>
-  <nav>
-    <select id="model" aria-label="Example"></select>
-    <label>Resolution <input type="range" id="size" min="4" max="64" value="24"><output id="value"></output></label>
-    <label><input type="checkbox" id="only"> Preview only</label>
-  </nav>
-</header>
-<p>Drag either mesh to orbit. Use the arrow keys for finer adjustments.</p>
-<section>
-  <figure>
-    <canvas id="original" tabindex="0" aria-label="Original mesh" width="760" height="760"></canvas>
-    <figcaption>Original <small id="sourceInfo"></small></figcaption>
-  </figure>
-  <figure>
-    <canvas id="decoded" tabindex="0" aria-label="Decoded mesh" width="760" height="760"></canvas>
-    <figcaption><span id="kind"></span><small id="resultInfo"></small></figcaption>
-  </figure>
-</section>
-<footer>
-  <header><strong id="count"></strong><button id="copy">Copy hash</button></header>
-  <pre id="hash"></pre>
-</footer>
-<script type="module">
-  import { encode, decode } from "/index.js";
-  import { models } from "/demo/models.js";
-  import { render } from "/demo/render.js";
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LodHash · Mesh preview</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px system-ui;
+      color: #e7eef6;
+      background: #0c121a;
+    }
+    body {
+      max-width: 1000px;
+      margin: 4vh auto;
+      padding: 0 4vw;
+    }
+    h1 {
+      letter-spacing: -0.055em;
+      margin: 0;
+      font-size: 2.15rem;
+    }
+    p,
+    label,
+    small {
+      color: #a6b8cd;
+    }
+    header,
+    section,
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    nav {
+      gap: 1.4rem;
+    }
+    select,
+    button {
+      background: #1a2a3b;
+      color: #e7eef6;
+      border: 1px solid #354456;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font: inherit;
+    }
+    input {
+      accent-color: #6de5c3;
+      vertical-align: middle;
+    }
+    output {
+      display: inline-block;
+      color: #6de5c3;
+      min-width: 2ch;
+      font-variant-numeric: tabular-nums;
+    }
+    figure {
+      margin: 0;
+      flex: 1 1 260px;
+      border: 1px solid #283548;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #121d29;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      cursor: grab;
+      touch-action: none;
+      background-image: radial-gradient(#263545 0.8px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    figcaption {
+      padding: 15px 20px;
+      background: #172433;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 0.95rem;
+      line-height: 1.5;
+      color: #6de5c3;
+      user-select: all;
+    }
+    footer {
+      margin-top: 1.2rem;
+    }
+  </style>
+  <header>
+    <h1>LodHash</h1>
+    <nav>
+      <select id="model" aria-label="Example"></select>
+      <label
+        >Bands <input type="range" id="size" min="3" max="16" value="6" /><output
+          id="value"
+        ></output
+      ></label>
+      <label>Detail <input type="range" id="detail" min="8" max="48" value="24" /></label>
+      <label><input id="only" type="checkbox" /> Preview only</label>
+    </nav>
+  </header>
+  <p>Drag either mesh to orbit. Use the arrow keys for finer adjustments.</p>
+  <section>
+    <figure>
+      <canvas
+        id="original"
+        tabindex="0"
+        aria-label="Original mesh"
+        width="760"
+        height="760"
+      ></canvas>
+      <figcaption>Original <small id="sourceInfo"></small></figcaption>
+    </figure>
+    <figure>
+      <canvas id="decoded" tabindex="0" aria-label="Decoded mesh" width="760" height="760"></canvas>
+      <figcaption><span id="kind"></span><small id="resultInfo"></small></figcaption>
+    </figure>
+  </section>
+  <footer>
+    <header><strong id="count"></strong><button id="copy">Copy hash</button></header>
+    <pre id="hash"></pre>
+  </footer>
+  <script type="module">
+    import { encode, decode, encodePrimitives } from "/index.js";
+    import { models } from "/demo/models.js";
+    import { render } from "/demo/render.js";
 
-  const get = id => document.getElementById(id);
-  const model = get("model"), size = get("size");
-  for (const name of Object.keys(models)) model.add(new Option(name, name));
+    const get = (id) => document.getElementById(id);
+    const model = get("model"),
+      size = get("size");
+    for (const name of [...Object.keys(models), "Assembly"]) model.add(new Option(name, name));
 
-  let yaw = .68, pitch = .63, source, result, frame, version = 0;
-  function draw(id, mesh, color) {
-    const canvas = get(id), {width, height} = canvas;
-    const pixels = render(mesh, width, height, yaw, pitch, color);
-    canvas.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
-  }
-  function refresh() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      if (!result) return;
-      draw("original", source, [191,213,242]);
-      draw("decoded", result, [87,221,188]);
-    });
-  }
-  async function update() {
-    const ticket = ++version;
-    const positions = models[model.value]();
-    const resolution = Number(size.value);
-    get("value").value = resolution;
-    const hash = await encode(positions, { resolution, previewOnly: get("only").checked });
-    const mesh = await decode(hash);
-    if (ticket !== version) return;
-    source = {positions};
-    result = mesh;
-    get("sourceInfo").textContent = positions.length / 9 + " triangles";
-    get("resultInfo").textContent = result.indices.length / 3 + " triangles";
-    get("kind").textContent = result.kind === "mesh" ? "Embedded mesh" : "Preview";
-    get("hash").textContent = hash;
-    get("count").textContent = hash.length + " characters";
-    get("copy").textContent = "Copy hash";
-    refresh();
-  }
-  for (const canvas of document.querySelectorAll("canvas")) {
-    canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);
-    canvas.onpointermove = e => {
-      if (!canvas.hasPointerCapture(e.pointerId)) return;
-      yaw += e.movementX * .009;
-      pitch += e.movementY * .009;
+    let yaw = 0.68,
+      pitch = 0.63,
+      source,
+      result,
+      frame;
+    function draw(id, mesh, color) {
+      const canvas = get(id),
+        { width, height } = canvas;
+      const pixels = render(mesh, width, height, yaw, pitch, color);
+      canvas.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+    }
+    function refresh() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!result) return;
+        draw("original", source, [191, 213, 242]);
+        draw("decoded", result, [87, 221, 188]);
+      });
+    }
+    let version = 0;
+    async function update() {
+      const ticket = ++version;
+      const bands = Number(size.value);
+      get("value").value = bands;
+      const assembly = model.value === "Assembly";
+      size.disabled = assembly;
+      const positions = assembly ? null : models[model.value]();
+      const hash = assembly
+        ? encodePrimitives([
+            { type: "cylinder", size: [2, 1, 2], center: [0, -0.5, 0] },
+            { type: "sphere", size: [1.3, 1.3, 1.3], center: [0, 0.5, 0] },
+            { type: "cone", size: [1, 1, 1], center: [0, 1.45, 0] },
+          ])
+        : await encode(positions, { bands, previewOnly: get("only").checked });
+      const mesh = await decode(hash, { detail: Number(get("detail").value) });
+
+      const original = assembly ? await decode(hash, { detail: 64 }) : { positions };
+      if (ticket !== version) return;
+      source = original;
+      result = mesh;
+      get("sourceInfo").textContent = assembly
+        ? "3 primitives"
+        : positions.length / 9 + " triangles";
+      get("resultInfo").textContent = result.indices.length / 3 + " triangles";
+      get("kind").textContent = result.parts
+        ? result.parts.length === 1
+          ? "Single primitive"
+          : result.parts.length + " primitives"
+        : result.kind === "mesh"
+        ? "Embedded mesh"
+        : "Cosine preview";
+      get("hash").textContent = hash;
+      get("count").textContent = hash.length + " characters";
+      get("copy").textContent = "Copy hash";
       refresh();
+    }
+    for (const canvas of document.querySelectorAll("canvas")) {
+      canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+      canvas.onpointermove = (e) => {
+        if (!canvas.hasPointerCapture(e.pointerId)) return;
+        yaw += e.movementX * 0.009;
+        pitch += e.movementY * 0.009;
+        refresh();
+      };
+      canvas.onkeydown = (e) => {
+        if (!e.key.startsWith("Arrow")) return;
+        e.preventDefault();
+        yaw += 0.08 * ((e.key === "ArrowRight") - (e.key === "ArrowLeft"));
+        pitch += 0.08 * ((e.key === "ArrowDown") - (e.key === "ArrowUp"));
+        refresh();
+      };
+    }
+    get("copy").onclick = async () => {
+      await navigator.clipboard.writeText(get("hash").textContent);
+      get("copy").textContent = "Copied";
     };
-    canvas.onkeydown = e => {
-      if (!e.key.startsWith("Arrow")) return;
-      e.preventDefault();
-      yaw += .08 * ((e.key === "ArrowRight") - (e.key === "ArrowLeft"));
-      pitch += .08 * ((e.key === "ArrowDown") - (e.key === "ArrowUp"));
-      refresh();
-    };
-  }
-  get("copy").onclick = async () => {
-    await navigator.clipboard.writeText(get("hash").textContent);
-    get("copy").textContent = "Copied";
-  };
-  for (const el of [model, size, get("only")]) el.oninput = update;
-  await update();
-</script>
+    for (const el of [model, size, get("detail"), get("only")]) el.oninput = update;
+    update();
+  </script>
 </html>

@@ -1,6 +1,8 @@
-import { maskSize, pack, stringify, unpack } from "./format.js";
-import { tryPacked, readPacked } from "./packed.js";
-import { surface } from "./surface.js";
+import { marker, readPacked, tryPacked } from "./packed.js";
+import { parse, header } from "./format.js";
+import { grid, spectrum, reconstruct } from "./spectrum.js";
+import { fit, primitiveMesh, unpackParts, encodePrimitives } from "./primitives.js";
+export { encodePrimitives };
 
 function bounds(positions, indices, count) {
   const min = [Infinity, Infinity, Infinity];
@@ -19,8 +21,8 @@ function bounds(positions, indices, count) {
   }
   const span = max.map((v, axis) => v - min[axis]);
   const longest = Math.max(...span);
-  if (!Number.isFinite(longest) || !longest) throw new RangeError("Invalid mesh extent");
-  return { min, span, longest };
+  if (!Number.isFinite(longest)) throw new RangeError("Invalid mesh extent");
+  return { min, span, longest: longest || 1 };
 }
 
 // Clip the projected triangle to each row. Its intersection with a row is
@@ -57,65 +59,128 @@ function project(p, u, v, width, height, bits, offset) {
   }
 }
 
-export async function encode(positions, { indices, resolution = 16, previewOnly = false } = {}) {
-  if (!Number.isInteger(resolution) || resolution < 1 || resolution > 64) {
-    throw new RangeError("Expected resolution from 1 to 64");
+const layouts = {
+  points: [1, 1],
+  lines: [2, 2],
+  "line-strip": [2, 1],
+  "line-loop": [2, 1],
+  triangles: [3, 3],
+  "triangle-strip": [3, 1],
+  "triangle-fan": [3, 1],
+  quads: [4, 4],
+};
+
+// Try to split on empty slabs along the longest axis. Only use the
+// assembly when every isolated part fits a primitive and the hash shrinks.
+function fitParts(mask, axis, positions, indices, count, origin, length, budget) {
+  const groups = [];
+  let inPart = false;
+  for (let x = 0; x < grid; x++) {
+    let filled = false;
+    for (let y = 0; y < grid; y++)
+      if (mask[y * grid + x]) {
+        filled = true;
+        break;
+      }
+    if (filled && !inPart) groups.push({ start: x, indices: [] });
+    inPart = filled;
   }
+  if (groups.length < 2 || groups.length > 10 || 3 + 7 * groups.length >= budget) return;
+  for (let i = 0; i < count; i++) {
+    const vertex = indices ? indices[i] : i;
+    const x = ((positions[3 * vertex + axis] - origin) / length) * grid;
+    let j = groups.length - 1;
+    while (j && groups[j].start > x) j--;
+    groups[j].indices.push(vertex);
+  }
+  const parts = [];
+  for (const group of groups) {
+    if (!group.indices.length || group.indices.length % 3) return;
+    const b = bounds(positions, group.indices, group.indices.length);
+    if (b.span.some((s) => s === 0)) return;
+    const hash = encodeInput(positions, { indices: group.indices }, false);
+    const data = parse(hash);
+    if (data.shape === undefined) return;
+    const [primitive] = unpackParts(data);
+    parts.push({ ...primitive, center: b.min.map((v, i) => v + b.span[i] / 2), size: b.span });
+  }
+  return encodePrimitives(parts);
+}
+
+export async function encode(positions, options = {}) {
+  const preview = encodePreview(positions, options);
+  if (options.previewOnly || preview.length === 5) return preview;
+  const packed = await tryPacked(positions, options, preview.length);
+  return packed && packed.length < preview.length ? packed : preview;
+}
+
+export function encodePreview(positions, options = {}) {
+  return encodeInput(positions, options, true);
+}
+
+function encodeInput(positions, { indices, topology = "triangles", bands = 6 }, split) {
+  if (!Number.isInteger(bands) || bands < 3 || bands > 16)
+    throw new RangeError("Expected 3 to 16 bands");
+  if (!Object.hasOwn(layouts, topology)) throw new RangeError("Invalid topology");
+  const [arity, step] = layouts[topology];
   const count = indices === undefined ? positions?.length / 3 : indices?.length;
   if (
     !Number.isSafeInteger(positions?.length) ||
     positions.length <= 0 ||
     positions.length % 3 ||
     !Number.isSafeInteger(count) ||
-    count <= 0 ||
-    count % 3
-  ) {
-    throw new RangeError("Expected complete XYZ triangles");
-  }
-
+    count < arity ||
+    (count - arity) % step
+  )
+    throw new RangeError("Incomplete geometry");
   const { min, span, longest } = bounds(positions, indices, count);
-  const dims = span.map((s) => Math.max(1, Math.round((s / longest) * resolution)));
-  const [x, y, z] = dims;
-  const bits = new Uint8Array(maskSize(dims));
+  const size = span.map((x) => Math.max(1 / 63, x / longest));
+  const masks = Array.from({ length: 3 }, () => new Uint8Array(grid * grid));
   const p = new Float64Array(9);
-  for (let t = 0; t < count; t += 3) {
-    for (let i = 0; i < 3; i++) {
-      const vertex = indices ? indices[t + i] : t + i;
+  function draw(i, j = i, k = j) {
+    const order = [i, j, k];
+    for (let t = 0; t < 3; t++) {
+      const index = indices ? indices[order[t]] : order[t];
       for (let a = 0; a < 3; a++) {
-        const value = positions[3 * vertex + a];
-        p[3 * i + a] = span[a] ? ((value - min[a]) / span[a]) * dims[a] : 0.5;
+        const value = positions[3 * index + a];
+        p[3 * t + a] = span[a] ? ((value - min[a]) / span[a]) * grid : grid / 2;
       }
     }
-    project(p, 0, 1, x, y, bits, 0);
-    project(p, 1, 2, y, z, bits, x * y);
-    project(p, 2, 0, z, x, bits, x * y + y * z);
+    for (let a = 0; a < 3; a++) project(p, a, (a + 1) % 3, grid, grid, masks[a], 0);
   }
-  const preview = pack(dims, bits);
-  if (!previewOnly) {
-    // Unpadded base64url grows strictly with byte count, so ties keep the preview.
-    const mesh = await tryPacked(positions, indices, preview.length - 1);
-    if (mesh) return stringify(mesh);
+  for (let i = 0; i <= count - arity; i += step) {
+    if (arity === 1) draw(i);
+    else if (arity === 2) draw(i, i + 1);
+    else {
+      draw(topology === "triangle-fan" ? 0 : i, i + 1, i + 2);
+      if (arity === 4) draw(i, i + 2, i + 3);
+    }
   }
-  return stringify(preview);
+  if (topology === "line-loop") draw(count - 1, 0);
+  const shape = fit(masks);
+  if (shape !== undefined) return header(6 + shape, size);
+  const hash = spectrum(masks, size, bands);
+  if (split && topology === "triangles") {
+    const axis = size.indexOf(1);
+    return (
+      fitParts(masks[axis], axis, positions, indices, count, min[axis], longest, hash.length) ??
+      hash
+    );
+  }
+  return hash;
 }
 
-export async function decode(hash) {
-  const { packet, dims, bits } = unpack(hash);
-  if (packet) return readPacked(packet);
-  const [w, h, d] = dims;
-  const cells = new Uint8Array(w * h * d);
-  const yz = w * h;
-  const zx = yz + h * d;
-  for (let z = 0; z < d; z++) {
-    for (let y = 0; y < h; y++) {
-      if (!bits[yz + z * h + y]) continue;
-      for (let x = 0; x < w; x++) {
-        if (bits[y * w + x] && bits[zx + x * d + z]) {
-          cells[(z * h + y) * w + x] = 1;
-        }
-      }
-    }
-  }
-  if (!cells.includes(1)) throw new RangeError("Empty LodHash");
-  return { kind: "preview", ...surface(cells, dims) };
+export async function decode(hash, options = {}) {
+  if (typeof hash === "string" && hash.startsWith(marker)) return readPacked(hash, layouts);
+  return decodePreview(hash, options);
+}
+
+export function decodePreview(hash, { detail = 24 } = {}) {
+  if (!Number.isInteger(detail) || detail < 8 || detail > 64)
+    throw new RangeError("Expected detail from 8 to 64");
+  const data = parse(hash);
+  if (data.weights)
+    return { kind: "spectrum", topology: "triangles", ...reconstruct(data, detail) };
+  const parts = unpackParts(data);
+  return { kind: "primitives", topology: "triangles", parts, ...primitiveMesh(parts, detail) };
 }
