@@ -1,0 +1,15 @@
+{
+  "name": "@searats/lodhash",
+  "version": "0.1.0",
+  "description": "Compact, decodable 3D previews for triangle meshes",
+  "repository": "github:SEARATS/lodhash",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "types": "./index.d.ts",
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test",
+    "demo": "node demo/server.js"
+  }
+}
