@@ -1,8 +1,8 @@
-import { boxes } from "./boxes.js";
+import { fitRegions } from "./boxes.js";
 import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
-import { parse, header } from "./format.js";
+import { parse, header, precisionOf, isAssembly } from "./format.js";
 import { grid, spectrum, reconstruct } from "./spectrum.js";
-import { fit, primitiveMesh } from "./primitives.js";
+import { fit, fitFlat, primitiveMesh } from "./primitives.js";
 import { assemble, pack, unpack } from "./records.js";
 import { chart, readChart, projectUVs, uvMarker } from "./uv.js";
 export { pack, unpack, pack as encodePrimitives };
@@ -75,7 +75,7 @@ const layouts = {
 
 // Try to split on empty slabs along the longest axis. Only use the
 // assembly when every isolated part fits a primitive and the hash shrinks.
-function fitParts(mask, axis, positions, indices, count, origin, length, budget) {
+function fitParts(mask, axis, positions, indices, count, origin, length, budget, precision) {
   const groups = [];
   let inPart = false;
   for (let x = 0; x < grid; x++) {
@@ -88,7 +88,8 @@ function fitParts(mask, axis, positions, indices, count, origin, length, budget)
     if (filled && !inPart) groups.push({ start: x, indices: [] });
     inPart = filled;
   }
-  if (groups.length < 2 || groups.length > 10 || 3 + 7 * groups.length >= budget) return;
+  if (groups.length < 2 || groups.length > 10 || 3 + (1 + precision) * groups.length >= budget)
+    return;
   for (let i = 0; i < count; i++) {
     const vertex = indices ? indices[i] : i;
     const x = ((positions[3 * vertex + axis] - origin) / length) * grid;
@@ -106,7 +107,7 @@ function fitParts(mask, axis, positions, indices, count, origin, length, budget)
     const [primitive] = unpack(hash);
     parts.push({ ...primitive, center: b.min.map((v, i) => v + b.span[i] / 2), size: b.span });
   }
-  return pack(parts);
+  return pack(parts, { precision });
 }
 
 export async function encode(positions, options = {}) {
@@ -123,9 +124,10 @@ export function encodePreview(positions, options = {}) {
 
 function encodeInput(
   positions,
-  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3 },
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision = 6 },
   split
 ) {
+  precisionOf(precision);
   if (
     !["auto", "primitives"].includes(strategy) ||
     !Number.isInteger(maxParts) ||
@@ -171,11 +173,18 @@ function encodeInput(
     }
   }
   if (topology === "line-loop") draw(count - 1, 0);
+  if (strategy === "primitives" && span.filter((x) => x === 0).length === 1) {
+    const normal = span.indexOf(0);
+    const flat = fitFlat(masks[(normal + 1) % 3]);
+    if (flat) return pack([{ type: flat, axis: "xyz"[normal], size }]);
+  }
   const shape = fit(masks);
   if (shape !== undefined) return header(6 + shape, size);
   if (!split) return;
   const hash =
-    strategy === "primitives" ? boxes(masks, size, maxParts) : spectrum(masks, size, bands);
+    strategy === "primitives"
+      ? fitRegions(masks, size, maxParts, precision)
+      : spectrum(masks, size, bands);
   if (topology === "triangles") {
     const axis = size.indexOf(1);
     return (
@@ -187,7 +196,8 @@ function encodeInput(
         count,
         min[axis],
         longest,
-        strategy === "primitives" ? 4 + 7 * maxParts : hash.length
+        strategy === "primitives" ? 4 + (1 + precision) * maxParts : hash.length,
+        precision
       ) ?? hash
     );
   }
@@ -204,7 +214,7 @@ export async function decode(hash, options = {}) {
   const detail = detailOf(options);
   if (typeof hash === "string") {
     if (hash.startsWith(marker) || hash.startsWith(uvPacket)) return readPacked(hash, layouts);
-    if (hash.startsWith("L2_")) {
+    if (isAssembly(hash)) {
       const parts = unpack(hash);
       if (parts.some((p) => p.type === "ref" || p.type === "inline"))
         return assemble(parts, options, decode);

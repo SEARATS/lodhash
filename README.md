@@ -10,7 +10,7 @@ The middle jet is **24 characters**.
 L2DS6A1ShScZyQRrnSNUrTij
 ```
 
-Pack a preview from shapes and locally available meshes, or let the encoder fit one. A single shape fits in five characters. Curved surfaces can also use compact cosine profiles inspired by [BlurHash](https://blurha.sh/).
+Pack a preview from shapes and locally available meshes, or let the encoder fit one. Most single shapes fit in five characters. Curved surfaces can also use compact cosine profiles inspired by [BlurHash](https://blurha.sh/).
 
 **Small meshes can be embedded losslessly.** The encoder compares the final string lengths of the preview, packed geometry and compressed geometry. It embeds the mesh only when strictly shorter. Set `previewOnly: true` to keep original vertices and indices local.
 
@@ -48,7 +48,34 @@ const mesh = await decode(hash, {
 
 Local IDs run from 0 to 47. Both ends need the same ID mapping. A loader may return a triangle mesh or a promise for one. Mixed packets return `ranges` with the starting index and count for each part in decoded order. Use `{ type: "inline", hash, center, size }` to carry an individual triangle mesh or preview instead. Nested assemblies are unsupported.
 
-Select **Local parts** in the demo to try the loader. For arbitrary input geometry, `encodePreview(positions, { strategy: "primitives", maxParts: 3 })` fits up to three shapes without storing cosine coefficients. It tries recognizable shapes and separated parts first, then splits the silhouette into boxes. The fit is coarse but bounded by the part budget.
+Select **Local parts** in the demo to try the loader. For arbitrary input geometry, `encodePreview(positions, { strategy: "primitives", maxParts: 3 })` fits up to three shapes without storing cosine coefficients. The fitter checks for recognizable shapes and separated parts. For a more complex mesh, it intersects three silhouettes, divides the occupied space along any of the three axes and scores boxes, ellipsoids, cylinders, cones and tori against each region. The temporary grid stays in the encoder.
+
+## Choose a precision
+
+Select **Primitives** in the viewer and change **Precision** to trade placement accuracy for a shorter string. Select **Shape set** to compare nine built-in shapes at once. The decoder reads the precision from the hash.
+
+```js
+import { encodePreview } from "./index.js";
+
+const hash = encodePreview(positions, {
+  indices,
+  strategy: "primitives",
+  maxParts: 10,
+  precision: 4,
+});
+```
+
+The same option works with `pack(parts, { precision: 4 })` and `encodePrimitives`. For two or more built-in shapes, the length is `3 + parts × (1 + precision)`. Each part takes one shape symbol and six coordinates packed into the remaining symbols.
+
+| Bits per coordinate | 3 parts | 10 parts |
+| ---: | ---: | ---: |
+| 2 | 12 | 33 |
+| 3 | 15 | 43 |
+| 4 | 18 | 53 |
+| 5 | 21 | 63 |
+| 6 (default) | 24 | 73 |
+
+Try four bits for thumbnails. At two or three bits, thin features can thicken and nearby parts can overlap. Six bits preserves the original placement format for the original shapes. The setting only affects assemblies. UV charts, inline data and some local references cost extra. The fitter can stop below the requested part limit.
 
 ## UVs
 
@@ -78,7 +105,7 @@ Select **Triangle** in the viewer to try the shortcut. At six bands it fits in 1
 
 | Encoding | Characters |
 | --- | ---: |
-| Single primitive | 5 |
+| Single primitive | 5 (6 for an icosphere) |
 | Two primitives | 17 |
 | Three primitives | 24 |
 | Cosine curves at the default six bands | 18, 24 or 30 |
@@ -98,7 +125,9 @@ const hash = encodePrimitives([
 const { parts, positions, indices } = await decode(hash);
 ```
 
-Use up to ten boxes, spheres, ellipsoids, cylinders, cones or tori. Sizes are full XYZ extents. Cylinders, cones and tori accept an `axis` of `"x"`, `"y"` or `"z"` (default Y). Set `flip: true` to reverse a cone. The decoder returns spheres as equal-axis ellipsoids.
+Combine up to ten shapes. Use `box` or `cube`, `ellipsoid` or its aliases `sphere` and `uv-sphere`, `icosphere`, `cylinder`, `cone`, `torus`, `plane`, `grid` and `circle`. Sizes are full XYZ extents. Cylinders, cones and tori accept an `axis` of `"x"`, `"y"` or `"z"` (default Y). Set `flip: true` to reverse a cone.
+
+For a plane, grid or filled circle, the axis is the normal and its extent is zero. Detail controls grid subdivisions and icosphere refinement. The automatic fitter can recognize a planar rectangle or disc in primitive mode. Specify a grid or icosphere explicitly to choose its tessellation. Use a local reference for a custom mesh such as Suzanne.
 
 The mesh encoder tries a single primitive first. For triangle lists it also looks for separated parts along the longest axis. If each part matches a primitive and the combined string is shorter, it uses that assembly. Use explicit primitives for overlapping parts.
 

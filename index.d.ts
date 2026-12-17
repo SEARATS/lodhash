@@ -7,7 +7,11 @@ export type Topology =
   | "triangle-strip"
   | "triangle-fan"
   | "quads";
-export interface EncodeOptions {
+export interface PackOptions {
+  /** Bits per assembly bound. Defaults to 6. */
+  precision?: 2 | 3 | 4 | 5 | 6;
+}
+export interface EncodeOptions extends PackOptions {
   indices?: ArrayLike<number>;
   topology?: Topology;
   /** Cosine terms per curve, 3–16. Defaults to 6. */
@@ -21,7 +25,19 @@ export interface EncodeOptions {
 }
 type Vec3 = [number, number, number];
 export interface Primitive {
-  type: "box" | "sphere" | "ellipsoid" | "cylinder" | "cone" | "torus";
+  type:
+    | "cube"
+    | "plane"
+    | "grid"
+    | "circle"
+    | "icosphere"
+    | "uv-sphere"
+    | "box"
+    | "sphere"
+    | "ellipsoid"
+    | "cylinder"
+    | "cone"
+    | "torus";
   center?: Vec3;
   /** Full XYZ extents, not radii. */
   size?: Vec3;
@@ -31,13 +47,13 @@ export interface Primitive {
 }
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
-export function encodePrimitives(parts: readonly Primitive[]): string;
+export function encodePrimitives(parts: readonly Primitive[], options?: PackOptions): string;
 type Placement = { center?: Vec3; size?: Vec3 };
 export type Part =
   | Primitive
   | (Placement & ({ type: "ref"; id: number } | { type: "inline"; hash: string }));
 export type PlacedPart = Part & Required<Placement>;
-export function pack(parts: readonly Part[]): string;
+export function pack(parts: readonly Part[], options?: PackOptions): string;
 export function unpack(hash: string): PlacedPart[];
 export interface LocalMesh {
   positions: ArrayLike<number>;

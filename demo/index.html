@@ -105,6 +105,16 @@
       ></label>
       <label>Detail <input type="range" id="detail" min="8" max="48" value="24" /></label>
       <label><input id="boxes" type="checkbox" /> Primitives</label>
+      <label
+        >Precision
+        <select id="precision" aria-label="Bits per assembly bound">
+          <option value="2">2 bits</option>
+          <option value="3">3 bits</option>
+          <option value="4">4 bits</option>
+          <option value="5">5 bits</option>
+          <option value="6" selected>6 bits</option>
+        </select></label
+      >
       <label><input id="uv" type="checkbox" /> UV grid</label>
       <label><input id="only" type="checkbox" /> Preview only</label>
     </nav>
@@ -138,7 +148,7 @@
     const get = (id) => document.getElementById(id);
     const model = get("model"),
       size = get("size");
-    for (const name of [...Object.keys(models), "Assembly", "Local parts"])
+    for (const name of [...Object.keys(models), "Assembly", "Shape set", "Local parts"])
       model.add(new Option(name, name));
 
     let yaw = 0.68,
@@ -177,10 +187,12 @@
       const ticket = ++version;
       const local = model.value === "Local parts";
       const assembly = model.value === "Assembly";
-      const fixed = local || assembly;
+      const shapes = model.value === "Shape set";
+      const fixed = local || assembly || shapes;
+      const precision = Number(get("precision").value);
       const boxes = get("boxes").checked;
       get("boxes").disabled = fixed;
-      get("uv").disabled = assembly;
+      get("uv").disabled = assembly || shapes;
       get("only").disabled = fixed;
       get("budget").textContent = boxes ? "Parts" : "Bands";
       size.min = boxes ? 1 : 3;
@@ -191,23 +203,40 @@
       const load = (id) => (id === 1 ? example("Jet") : undefined);
       let original, hash;
       if (fixed) {
-        hash = local
-          ? pack([
+        const parts = shapes
+          ? [
+              "cube",
+              "uv-sphere",
+              "icosphere",
+              "cylinder",
+              "cone",
+              "torus",
+              "plane",
+              "grid",
+              "circle",
+            ].map((type, i) => ({
+              type,
+              center: [((i % 3) - 1) * 1.4, 0, (Math.floor(i / 3) - 1) * 1.4],
+            }))
+          : local
+          ? [
               { type: "ref", id: 1, center: [0, 0.4, -0.55], size: [1, 0.27, 0.88] },
               { type: "ref", id: 1, center: [0, 0.4, 0.55], size: [1, 0.27, 0.88] },
               { type: "box", center: [0, 0, 0], size: [1.9, 0.12, 2.1] },
-            ])
-          : pack([
+            ]
+          : [
               { type: "cylinder", size: [2, 1, 2], center: [0, -0.5, 0] },
               { type: "sphere", size: [1.3, 1.3, 1.3], center: [0, 0.5, 0] },
               { type: "cone", size: [1, 1, 1], center: [0, 1.45, 0] },
-            ]);
-        original = await decode(hash, { detail: 64, load });
+            ];
+        hash = pack(parts, { precision });
+        original = await decode(pack(parts), { detail: 64, load });
       } else {
         original = example(model.value);
         const options = boxes ? { strategy: "primitives", maxParts: bands } : { bands };
         hash = await encode(original.positions, {
           ...options,
+          precision,
           uvs: original.uvs,
           previewOnly: get("only").checked,
         });
@@ -218,6 +247,8 @@
       result = mesh;
       get("sourceInfo").textContent = local
         ? "Two jets · one local ID"
+        : shapes
+        ? "9 primitives"
         : assembly
         ? "3 primitives"
         : source.positions.length / 9 + " triangles";
@@ -258,7 +289,15 @@
       await navigator.clipboard.writeText(get("hash").textContent);
       get("copy").textContent = "Copied";
     };
-    for (const el of [model, size, get("detail"), get("only"), get("uv"), get("boxes")])
+    for (const el of [
+      model,
+      size,
+      get("detail"),
+      get("only"),
+      get("uv"),
+      get("precision"),
+      get("boxes"),
+    ])
       el.oninput = update;
     update();
   </script>
