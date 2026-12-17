@@ -13,6 +13,11 @@ export interface EncodeOptions {
   /** Cosine terms per curve, 3–16. Defaults to 6. */
   bands?: number;
   previewOnly?: boolean;
+  /** One UV pair per position. Previews approximate a single chart. */
+  uvs?: ArrayLike<number>;
+  strategy?: "auto" | "primitives";
+  /** Upper bound for automatic primitive fitting, 1–10. */
+  maxParts?: number;
 }
 type Vec3 = [number, number, number];
 export interface Primitive {
@@ -27,20 +32,49 @@ export interface Primitive {
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
 export function encodePrimitives(parts: readonly Primitive[]): string;
-export type Preview = { topology: "triangles"; positions: Float32Array; indices: Uint32Array } & (
-  | { kind: "spectrum" }
-  | { kind: "primitives"; parts: Primitive[] }
-);
+type Placement = { center?: Vec3; size?: Vec3 };
+export type Part =
+  | Primitive
+  | (Placement & ({ type: "ref"; id: number } | { type: "inline"; hash: string }));
+export type PlacedPart = Part & Required<Placement>;
+export function pack(parts: readonly Part[]): string;
+export function unpack(hash: string): PlacedPart[];
+export interface LocalMesh {
+  positions: ArrayLike<number>;
+  indices?: ArrayLike<number>;
+  uvs?: ArrayLike<number>;
+  topology?: "triangles";
+}
+export interface DecodeOptions {
+  detail?: number;
+  load?: (id: number) => LocalMesh | Promise<LocalMesh>;
+}
+interface Triangles {
+  topology: "triangles";
+  positions: Float32Array;
+  indices: Uint32Array;
+  uvs?: Float32Array;
+}
+export type Preview = Triangles & { uvMode?: "projected" } & (
+    | { kind: "spectrum" }
+    | { kind: "primitives"; parts: Primitive[] }
+  );
+export type Assembly = Triangles & {
+  kind: "assembly";
+  uvMode?: "per-part";
+  parts: PlacedPart[];
+  ranges: { start: number; count: number }[];
+};
+export type EmbeddedMesh = {
+  kind: "mesh";
+  topology: Topology;
+  positions: Float32Array | Float64Array;
+  indices: Uint32Array;
+  uvs?: Float32Array | Float64Array;
+  uvMode?: "exact";
+};
 export function decodePreview(hash: string, options?: { detail?: number }): Preview;
 export function decode(
   hash: string,
-  options?: { detail?: number }
-): Promise<
-  | Preview
-  | {
-      kind: "mesh";
-      topology: Topology;
-      positions: Float32Array | Float64Array;
-      indices: Uint32Array;
-    }
->;
+  options?: DecodeOptions
+): Promise<Preview | Assembly | EmbeddedMesh>;

@@ -13,17 +13,17 @@ export function parse(hash) {
   if (
     typeof hash !== "string" ||
     hash.length < 5 ||
-    hash.length > 77 ||
+    hash.length > (hash.startsWith("L2_") ? 256 : 77) ||
     !hash.startsWith(version) ||
     !/^[\w-]+$/.test(hash)
   )
     throw new RangeError("Invalid LodHash");
   const values = Array.from(hash.slice(2), (c) => alphabet.indexOf(c));
   if (values[0] === 63) {
-    if (values.length < 15 || (values.length - 1) % 7 || values.length > 71)
-      throw new RangeError("Invalid parts");
+    if (values.length < 8) throw new RangeError("Invalid parts");
     return { parts: values.slice(1) };
   }
+  if (values[0] >= 60) throw new RangeError("Expected a preview");
   if (!values[1] || !values[2]) throw new RangeError("Invalid proportions");
   const major = values[0] % 3,
     mode = Math.floor(values[0] / 3);

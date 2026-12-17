@@ -100,11 +100,12 @@
     <nav>
       <select id="model" aria-label="Example"></select>
       <label
-        >Bands <input type="range" id="size" min="3" max="16" value="6" /><output
-          id="value"
-        ></output
+        ><span id="budget">Bands</span>
+        <input type="range" id="size" min="3" max="16" value="6" /><output id="value"></output
       ></label>
       <label>Detail <input type="range" id="detail" min="8" max="48" value="24" /></label>
+      <label><input id="boxes" type="checkbox" /> Primitives</label>
+      <label><input id="uv" type="checkbox" /> UV grid</label>
       <label><input id="only" type="checkbox" /> Preview only</label>
     </nav>
   </header>
@@ -130,14 +131,15 @@
     <pre id="hash"></pre>
   </footer>
   <script type="module">
-    import { encode, decode, encodePrimitives } from "/index.js";
+    import { encode, decode, pack } from "/index.js";
     import { models } from "/demo/models.js";
     import { render } from "/demo/render.js";
 
     const get = (id) => document.getElementById(id);
     const model = get("model"),
       size = get("size");
-    for (const name of [...Object.keys(models), "Assembly"]) model.add(new Option(name, name));
+    for (const name of [...Object.keys(models), "Assembly", "Local parts"])
+      model.add(new Option(name, name));
 
     let yaw = 0.68,
       pitch = 0.63,
@@ -158,38 +160,79 @@
         draw("decoded", result, [87, 221, 188]);
       });
     }
+    // A planar atlas region makes lost orientation or scaling easy to spot.
+    function example(name) {
+      const positions = models[name]();
+      if (!get("uv").checked) return { positions };
+      const uvs = [];
+      for (let i = 0; i < positions.length; i += 3) {
+        if (name === "Triangle") uvs.push(positions[i], 1 - positions[i + 1]);
+        else uvs.push(0.5 + positions[i] / 10, 0.5 - positions[i + 2] / 10);
+      }
+      return { positions, uvs };
+    }
+
     let version = 0;
     async function update() {
       const ticket = ++version;
-      const bands = Number(size.value);
-      get("value").value = bands;
+      const local = model.value === "Local parts";
       const assembly = model.value === "Assembly";
-      size.disabled = assembly;
-      const positions = assembly ? null : models[model.value]();
-      const hash = assembly
-        ? encodePrimitives([
-            { type: "cylinder", size: [2, 1, 2], center: [0, -0.5, 0] },
-            { type: "sphere", size: [1.3, 1.3, 1.3], center: [0, 0.5, 0] },
-            { type: "cone", size: [1, 1, 1], center: [0, 1.45, 0] },
-          ])
-        : await encode(positions, { bands, previewOnly: get("only").checked });
-      const mesh = await decode(hash, { detail: Number(get("detail").value) });
-
-      const original = assembly ? await decode(hash, { detail: 64 }) : { positions };
+      const fixed = local || assembly;
+      const boxes = get("boxes").checked;
+      get("boxes").disabled = fixed;
+      get("uv").disabled = assembly;
+      get("only").disabled = fixed;
+      get("budget").textContent = boxes ? "Parts" : "Bands";
+      size.min = boxes ? 1 : 3;
+      size.max = boxes ? 10 : 16;
+      size.disabled = fixed;
+      const bands = Number(size.value);
+      get("value").value = fixed ? "–" : bands;
+      const load = (id) => (id === 1 ? example("Jet") : undefined);
+      let original, hash;
+      if (fixed) {
+        hash = local
+          ? pack([
+              { type: "ref", id: 1, center: [0, 0.4, -0.55], size: [1, 0.27, 0.88] },
+              { type: "ref", id: 1, center: [0, 0.4, 0.55], size: [1, 0.27, 0.88] },
+              { type: "box", center: [0, 0, 0], size: [1.9, 0.12, 2.1] },
+            ])
+          : pack([
+              { type: "cylinder", size: [2, 1, 2], center: [0, -0.5, 0] },
+              { type: "sphere", size: [1.3, 1.3, 1.3], center: [0, 0.5, 0] },
+              { type: "cone", size: [1, 1, 1], center: [0, 1.45, 0] },
+            ]);
+        original = await decode(hash, { detail: 64, load });
+      } else {
+        original = example(model.value);
+        const options = boxes ? { strategy: "primitives", maxParts: bands } : { bands };
+        hash = await encode(original.positions, {
+          ...options,
+          uvs: original.uvs,
+          previewOnly: get("only").checked,
+        });
+      }
+      const mesh = await decode(hash, { detail: Number(get("detail").value), load });
       if (ticket !== version) return;
       source = original;
       result = mesh;
-      get("sourceInfo").textContent = assembly
+      get("sourceInfo").textContent = local
+        ? "Two jets · one local ID"
+        : assembly
         ? "3 primitives"
-        : positions.length / 9 + " triangles";
-      get("resultInfo").textContent = result.indices.length / 3 + " triangles";
-      get("kind").textContent = result.parts
-        ? result.parts.length === 1
-          ? "Single primitive"
-          : result.parts.length + " primitives"
-        : result.kind === "mesh"
-        ? "Embedded mesh"
-        : "Cosine preview";
+        : source.positions.length / 9 + " triangles";
+      get("resultInfo").textContent =
+        result.indices.length / 3 +
+        " triangles" +
+        (mesh.uvMode ? " · " + mesh.uvMode + " UVs" : "");
+      get("kind").textContent =
+        mesh.kind === "assembly"
+          ? "Loaded parts"
+          : mesh.parts
+          ? mesh.parts.length + " primitive" + (mesh.parts.length === 1 ? "" : "s")
+          : mesh.kind === "mesh"
+          ? "Embedded mesh"
+          : "Cosine preview";
       get("hash").textContent = hash;
       get("count").textContent = hash.length + " characters";
       get("copy").textContent = "Copy hash";
@@ -215,7 +258,8 @@
       await navigator.clipboard.writeText(get("hash").textContent);
       get("copy").textContent = "Copied";
     };
-    for (const el of [model, size, get("detail"), get("only")]) el.oninput = update;
+    for (const el of [model, size, get("detail"), get("only"), get("uv"), get("boxes")])
+      el.oninput = update;
     update();
   </script>
 </html>

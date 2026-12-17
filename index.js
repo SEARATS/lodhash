@@ -1,8 +1,11 @@
-import { marker, readPacked, tryPacked } from "./packed.js";
+import { boxes } from "./boxes.js";
+import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
 import { parse, header } from "./format.js";
 import { grid, spectrum, reconstruct } from "./spectrum.js";
-import { fit, primitiveMesh, unpackParts, encodePrimitives } from "./primitives.js";
-export { encodePrimitives };
+import { fit, primitiveMesh } from "./primitives.js";
+import { assemble, pack, unpack } from "./records.js";
+import { chart, readChart, projectUVs, uvMarker } from "./uv.js";
+export { pack, unpack, pack as encodePrimitives };
 
 function bounds(positions, indices, count) {
   const min = [Infinity, Infinity, Infinity];
@@ -99,12 +102,11 @@ function fitParts(mask, axis, positions, indices, count, origin, length, budget)
     const b = bounds(positions, group.indices, group.indices.length);
     if (b.span.some((s) => s === 0)) return;
     const hash = encodeInput(positions, { indices: group.indices }, false);
-    const data = parse(hash);
-    if (data.shape === undefined) return;
-    const [primitive] = unpackParts(data);
+    if (!hash) return;
+    const [primitive] = unpack(hash);
     parts.push({ ...primitive, center: b.min.map((v, i) => v + b.span[i] / 2), size: b.span });
   }
-  return encodePrimitives(parts);
+  return pack(parts);
 }
 
 export async function encode(positions, options = {}) {
@@ -115,10 +117,22 @@ export async function encode(positions, options = {}) {
 }
 
 export function encodePreview(positions, options = {}) {
-  return encodeInput(positions, options, true);
+  const hash = encodeInput(positions, options, true);
+  return options.uvs === undefined ? hash : chart(hash, positions, options.indices, options.uvs);
 }
 
-function encodeInput(positions, { indices, topology = "triangles", bands = 6 }, split) {
+function encodeInput(
+  positions,
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3 },
+  split
+) {
+  if (
+    !["auto", "primitives"].includes(strategy) ||
+    !Number.isInteger(maxParts) ||
+    maxParts < 1 ||
+    maxParts > 10
+  )
+    throw new RangeError("Expected auto or primitives with 1 to 10 parts");
   if (!Number.isInteger(bands) || bands < 3 || bands > 16)
     throw new RangeError("Expected 3 to 16 bands");
   if (!Object.hasOwn(layouts, topology)) throw new RangeError("Invalid topology");
@@ -159,28 +173,59 @@ function encodeInput(positions, { indices, topology = "triangles", bands = 6 }, 
   if (topology === "line-loop") draw(count - 1, 0);
   const shape = fit(masks);
   if (shape !== undefined) return header(6 + shape, size);
-  const hash = spectrum(masks, size, bands);
-  if (split && topology === "triangles") {
+  if (!split) return;
+  const hash =
+    strategy === "primitives" ? boxes(masks, size, maxParts) : spectrum(masks, size, bands);
+  if (topology === "triangles") {
     const axis = size.indexOf(1);
     return (
-      fitParts(masks[axis], axis, positions, indices, count, min[axis], longest, hash.length) ??
-      hash
+      fitParts(
+        masks[axis],
+        axis,
+        positions,
+        indices,
+        count,
+        min[axis],
+        longest,
+        strategy === "primitives" ? 4 + 7 * maxParts : hash.length
+      ) ?? hash
     );
   }
   return hash;
 }
 
+function detailOf({ detail = 24 }) {
+  if (!Number.isInteger(detail) || detail < 8 || detail > 64)
+    throw new RangeError("Expected detail from 8 to 64");
+  return detail;
+}
+
 export async function decode(hash, options = {}) {
-  if (typeof hash === "string" && hash.startsWith(marker)) return readPacked(hash, layouts);
+  const detail = detailOf(options);
+  if (typeof hash === "string") {
+    if (hash.startsWith(marker) || hash.startsWith(uvPacket)) return readPacked(hash, layouts);
+    if (hash.startsWith("L2_")) {
+      const parts = unpack(hash);
+      if (parts.some((p) => p.type === "ref" || p.type === "inline"))
+        return assemble(parts, options, decode);
+      return { kind: "primitives", topology: "triangles", parts, ...primitiveMesh(parts, detail) };
+    }
+  }
   return decodePreview(hash, options);
 }
 
-export function decodePreview(hash, { detail = 24 } = {}) {
-  if (!Number.isInteger(detail) || detail < 8 || detail > 64)
-    throw new RangeError("Expected detail from 8 to 64");
+export function decodePreview(hash, options = {}) {
+  const detail = detailOf(options);
+  if (typeof hash === "string" && hash.startsWith(uvMarker)) {
+    const map = readChart(hash);
+    const mesh = decodePreview(map.base, options);
+    return { ...mesh, uvs: projectUVs(mesh.positions, map), uvMode: "projected" };
+  }
   const data = parse(hash);
   if (data.weights)
     return { kind: "spectrum", topology: "triangles", ...reconstruct(data, detail) };
-  const parts = unpackParts(data);
+  const parts = unpack(hash);
+  if (parts.some((p) => p.type === "ref" || p.type === "inline"))
+    throw new RangeError("Use decode for mixed assemblies");
   return { kind: "primitives", topology: "triangles", parts, ...primitiveMesh(parts, detail) };
 }

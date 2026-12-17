@@ -1,11 +1,10 @@
-import { alphabet, header, version } from "./format.js";
 import { grid } from "./spectrum.js";
 import { loft } from "./surface.js";
 
 const types = ["box", "ellipsoid", "cylinder", "cone", "torus"];
 const axes = ["x", "y", "z"];
 
-function shapeId({ type, axis = "y", flip = false }) {
+export function shapeId({ type, axis = "y", flip = false }) {
   const a = axes.indexOf(axis);
   if (a < 0) throw new RangeError("Expected x, y or z axis");
   if (type === "box") return 0;
@@ -16,67 +15,13 @@ function shapeId({ type, axis = "y", flip = false }) {
   throw new RangeError("Unknown primitive");
 }
 
-function describe(id) {
+export function describe(id) {
   if (!Number.isInteger(id) || id < 0 || id > 13) throw new RangeError("Invalid primitive");
   if (id < 2) return { type: types[id] };
   const axis = axes[(id - 2) % 3];
   if (id < 5) return { type: "cylinder", axis };
   if (id < 11) return { type: "cone", axis, flip: id >= 8 };
   return { type: "torus", axis };
-}
-
-function vector(v, positive) {
-  if (
-    !v ||
-    v.length !== 3 ||
-    !Array.from(v).every((x) => Number.isFinite(x) && (!positive || x > 0))
-  )
-    throw new RangeError("Invalid primitive dimensions");
-  return Array.from(v);
-}
-
-export function encodePrimitives(parts) {
-  if (!Array.isArray(parts) || !parts.length || parts.length > 10)
-    throw new RangeError("Expected 1 to 10 primitives");
-  const shapes = parts.map((p) => ({
-    id: shapeId(p),
-    center: vector(p.center ?? [0, 0, 0], false),
-    size: vector(p.size ?? [1, 1, 1], true),
-  }));
-  if (shapes.length === 1) return header(6 + shapes[0].id, shapes[0].size);
-
-  const mins = [0, 1, 2].map((a) => Math.min(...shapes.map((p) => p.center[a] - p.size[a] / 2)));
-  const maxs = [0, 1, 2].map((a) => Math.max(...shapes.map((p) => p.center[a] + p.size[a] / 2)));
-  const span = Math.max(...maxs.map((v, a) => v - mins[a]));
-  if (!Number.isFinite(span) || !span) throw new RangeError("Invalid assembly bounds");
-  const center = mins.map((v, a) => v + (maxs[a] - v) / 2);
-  return (
-    version +
-    "_" +
-    shapes
-      .map((p) => {
-        const coords = p.center.map((v, a) =>
-          Math.max(0, Math.min(62, Math.round(31 + 62 * ((v - center[a]) / span))))
-        );
-        const sizes = p.size.map((v) => Math.max(1, Math.round(63 * (v / span))));
-        return [p.id, ...coords, ...sizes].map((i) => alphabet[i]).join("");
-      })
-      .sort()
-      .join("")
-  );
-}
-
-export function unpackParts(data) {
-  if (!data.parts) return [{ ...describe(data.shape), center: [0, 0, 0], size: data.size }];
-  const parts = [];
-  for (let i = 0; i < data.parts.length; i += 7) {
-    const center = data.parts.slice(i + 1, i + 4).map((x) => (x - 31) / 62);
-    const size = data.parts.slice(i + 4, i + 7).map((x) => x / 63);
-    if (center.some((x) => x > 0.5) || size.includes(0))
-      throw new RangeError("Invalid part dimensions");
-    parts.push({ ...describe(data.parts[i]), center, size });
-  }
-  return parts;
 }
 
 export function primitiveMesh(parts, n) {

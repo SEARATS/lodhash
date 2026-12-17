@@ -5,7 +5,7 @@ export const grid = 48;
 
 // The two projections sharing the longest axis give center and radius
 // along each transverse axis. An empty slice has radius zero.
-function envelope(mask, transpose) {
+export function envelope(mask, transpose) {
   const center = new Float64Array(grid),
     radius = new Float64Array(grid);
   for (let i = 0; i < grid; i++) {
