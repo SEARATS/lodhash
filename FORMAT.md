@@ -66,7 +66,7 @@ Normalize the assembly about its bounding box center using its longest span. Rou
 | 26–62 | Local reference with ID = tag − 26 |
 | 63 | Local reference with ID 37–47 in one additional symbol |
 
-The same inline payload, sorting and length rules as the original layout apply. At six bits the encoder retains the original layout whenever all built-in shapes have IDs below 14.
+The default placement precision is four bits. The same inline payload, sorting and length rules as the original layout apply. At six bits the encoder retains the original layout whenever all built-in shapes have IDs below 14.
 
 ## Original assemblies
 
@@ -75,6 +75,10 @@ After `L2_`, consume one to ten records, with a maximum total length of 256 char
 Tags 14 and 15 introduce an inline hash. Read a length symbol after the seven placement symbols. The payload length is 64 × (tag − 14) plus that symbol. Read exactly that many symbols and prepend `L2` to recover the hash. Only individual triangle meshes and previews are supported. Nested assemblies are rejected. Records are sorted before concatenation. Local references need a shared loader, and their data is never in the string.
 
 Decode each center coordinate as (s − 31) / 62 with s ≤ 62. Decode each extent as s / 63 with s ≥ 1. Normalize the combined bounding box before quantizing and sort the encoded records lexicographically by ASCII value. Generate each part separately, translate it to its center and concatenate the triangles. Overlapping surfaces remain separate.
+
+## Hybrid previews
+
+The hybrid strategy uses an ordinary assembly containing one inline cosine profile and one or more primitives. The profile has unit extents and can use any major axis. Normalize the decoded profile to its own bounds before applying its placement, as for any inline part. A profile of length L contributes L − 1 symbols beyond the normal record cost, including the length symbol and omitting the two-character prefix. A self-contained assembly can carry a projected UV chart.
 
 ## Projected UV chart
 

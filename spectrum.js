@@ -46,14 +46,13 @@ function compress(values, bands) {
   return result;
 }
 
-export function spectrum(masks, size, bands) {
-  const a = size.indexOf(Math.max(...size));
+export function spectrum(masks, size, bands, a = size.indexOf(Math.max(...size))) {
   const u = envelope(masks[a], false),
     v = envelope(masks[(a + 2) % 3], true);
   const flags = Number(!symmetric(u.center)) + 2 * Number(!symmetric(v.center));
   const coverage = masks[(a + 1) % 3].reduce((a, b) => a + b, 0) / (grid * grid);
   const section = coverage < 0.48 ? 0 : coverage < 0.71 ? 1 : coverage < 0.92 ? 2 : 3;
-  let hash = header(flags, size) + alphabet[section];
+  let hash = header(flags, size, a) + alphabet[section];
   for (const values of [u.radius, v.radius]) hash += compress(values, bands);
   if (flags & 1) hash += compress(u.center, bands);
   if (flags & 2) hash += compress(v.center, bands);

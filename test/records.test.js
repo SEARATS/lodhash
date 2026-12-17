@@ -12,10 +12,10 @@ test("primitive-only fitting can skip cosine encoding under a part budget", () =
     const result = decodePreview(hash);
     assert.equal(result.kind, "primitives");
     assert.ok(result.parts.length <= maxParts);
-    assert.ok(hash.length <= 3 + 7 * maxParts);
+    assert.ok(hash.length <= 3 + 5 * maxParts);
     assert.deepEqual(unpack(hash), result.parts);
   }
-  assert.equal(encodePreview(jet(), { strategy: "primitives" }).length, 24);
+  assert.equal(encodePreview(jet(), { strategy: "primitives" }).length, 18);
   assert.throws(() => encodePreview(jet(), { maxParts: 11 }));
 });
 
@@ -26,7 +26,7 @@ test("packing local meshes needs only their IDs, and repeated parts load once", 
     { type: "ref", id: 47, center: [2, 0, 0] },
   ];
   const hash = pack(parts);
-  assert.equal(hash.length, 24);
+  assert.equal(hash.length, 20);
   assert.equal(hash, pack([...parts].reverse()));
   assert.equal(unpack(hash).filter((x) => x.id === 47).length, 2);
   let calls = 0;

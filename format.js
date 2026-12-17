@@ -2,8 +2,7 @@
 export const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 export const version = "L2";
 
-export function header(mode, size) {
-  const major = size.indexOf(Math.max(...size));
+export function header(mode, size, major = size.indexOf(Math.max(...size))) {
   const ratio = (i) =>
     alphabet[Math.max(1, Math.round((63 * size[(major + i) % 3]) / size[major]))];
   return version + alphabet[mode * 3 + major] + ratio(1) + ratio(2);
@@ -14,7 +13,7 @@ export function isAssembly(hash) {
   return /^L2[M-Q_]/.test(hash);
 }
 
-export function precisionOf(bits = 6) {
+export function precisionOf(bits = 4) {
   if (!Number.isInteger(bits) || bits < 2 || bits > 6)
     throw new RangeError("Expected precision from 2 to 6 bits");
   return bits;

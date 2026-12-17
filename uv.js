@@ -1,4 +1,4 @@
-import { alphabet } from "./format.js";
+import { alphabet, isAssembly } from "./format.js";
 
 export const uvMarker = "L2-";
 const planes = [
@@ -68,7 +68,11 @@ export function chart(hash, positions, indices, uvs) {
 }
 
 export function readChart(hash) {
-  if (hash.length < 11 || hash.length > 79 || !/^L2-[\w-]+$/.test(hash))
+  if (
+    hash.length < 11 ||
+    hash.length > (isAssembly("L2" + hash.slice(8)) ? 262 : 79) ||
+    !/^L2-[\w-]+$/.test(hash)
+  )
     throw new RangeError("Invalid UV chart");
   const [tag, ...coords] = Array.from(hash.slice(3, 8), (c) => alphabet.indexOf(c));
   if (tag >= 12 || hash[8] === "-") throw new RangeError("Invalid UV chart");

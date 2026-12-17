@@ -36,7 +36,7 @@ const hash = pack([
   { type: "ref", id: 1, center: [0, 0.4,  0.55], size: [1, 0.27, 0.88] },
 ]);
 
-console.log(hash.length); // 24
+console.log(hash.length); // 18
 console.log(unpack(hash)); // placements only
 const mesh = await decode(hash, {
   load(id) {
@@ -71,11 +71,28 @@ The same option works with `pack(parts, { precision: 4 })` and `encodePrimitives
 | ---: | ---: | ---: |
 | 2 | 12 | 33 |
 | 3 | 15 | 43 |
-| 4 | 18 | 53 |
+| 4 (default) | 18 | 53 |
 | 5 | 21 | 63 |
-| 6 (default) | 24 | 73 |
+| 6 | 24 | 73 |
 
-Try four bits for thumbnails. At two or three bits, thin features can thicken and nearby parts can overlap. Six bits preserves the original placement format for the original shapes. The setting only affects assemblies. UV charts, inline data and some local references cost extra. The fitter can stop below the requested part limit.
+Four bits is the default for placements. At two or three bits, thin features can thicken and nearby parts can overlap. Six bits preserves the original placement format for the original shapes. The setting only affects assemblies. UV charts, inline data and some local references cost extra. The fitter can stop below the requested part limit.
+
+## Combine profiles and primitives
+
+Select **Combined** in the viewer to fit one curved body and a few simpler parts. The **Parts** slider includes the body. To try this in code, use the following options with `encodePreview` or `encode`.
+
+```js
+const hash = encodePreview(positions, {
+  indices,
+  strategy: "hybrid",
+  maxParts: 4,
+  bands: 6,
+});
+```
+
+The encoder tests a cosine profile on each axis of the largest region. It compares the decoded silhouettes with the source views and adjusts the smaller parts on the placement grid. A simple shape can still use a single primitive. If there is no useful split, the encoder keeps one profile.
+
+With four-bit placements, a six-band profile and three primitives take 40, 46 or 52 characters depending on the symmetry flags. The coefficients retain six bits each. The result can capture a rounded body with distinct attachments, but the parts can overlap or float apart. The encoder does extra work to compare candidates. Decoding only needs the chosen parts.
 
 ## UVs
 
@@ -99,15 +116,15 @@ const { positions, indices, kind, topology } = await decode(hash, { detail: 24 }
 
 Pass flat XYZ coordinates, optionally with `{ indices }`. The default topology is `triangles`. The other options are `points`, `lines`, `line-strip`, `line-loop`, `triangle-strip`, `triangle-fan` and `quads`.
 
-When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle self-contained previews. Use asynchronous `decode` for loaded or inline parts.
+When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle self-contained previews. Use asynchronous `decode` for local references and embedded geometry.
 
 Select **Triangle** in the viewer to try the shortcut. At six bands it fits in 17 characters instead of the 30-character cosine preview. Toggle **Preview only** to compare.
 
 | Encoding | Characters |
 | --- | ---: |
 | Single primitive | 5 (6 for an icosphere) |
-| Two primitives | 17 |
-| Three primitives | 24 |
+| Two primitives | 13 |
+| Three primitives | 18 |
 | Cosine curves at the default six bands | 18, 24 or 30 |
 
 Use 3–16 bands per curve and a decode detail of 8–64. More bands can capture finer changes in width and height. Higher detail makes a smoother surface without increasing the hash size.
