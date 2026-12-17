@@ -4,7 +4,7 @@ The literal prefix `L2` introduces a sequence of six-bit symbols from the alphab
 
 ## Header
 
-Read the first symbol after the prefix as an integer H. If H equals 60, read a packed mesh immediately. If H equals 63, read an assembly immediately. Values 61 and 62 are reserved. Otherwise the longest axis A is H modulo 3, with X, Y and Z numbered 0–2. Its extent is 1. The next two symbols are the extents along U = (A + 1) modulo 3 and V = (A + 2) modulo 3, in units of 1/63. Both must be positive.
+Read the first symbol after the prefix as an integer H. H = 60 or 61 selects packed geometry without or with UVs, respectively. H = 62 selects a projected UV chart. H = 63 selects an assembly. These four codes dispatch immediately. Otherwise the longest axis A is H modulo 3, with X, Y and Z numbered 0–2. Its extent is 1. The next two symbols are the extents along U = (A + 1) modulo 3 and V = (A + 2) modulo 3, in units of 1/63. Both must be positive.
 
 The mode is floor(H / 3).
 
@@ -49,11 +49,19 @@ A torus has major radius 0.375 and radial tube radius 0.125 before stretching to
 
 ## Assemblies
 
-After `L2_`, consume two to ten records of seven symbols each. Each contains a primitive ID, three center coordinates and three extents, in XYZ order. Decode each center coordinate as (s − 31) / 62 with s ≤ 62. Decode each extent as s / 63 with s ≥ 1. Normalize the combined bounding box before quantizing and sort the encoded records lexicographically by ASCII value. Generate each part separately, translate it to its center and concatenate the triangles. Overlapping surfaces remain separate.
+After `L2_`, consume one to ten records, with a maximum total length of 256 characters. Each starts with seven symbols for a tag, three center coordinates and three extents, in XYZ order. Tags 0–13 are primitive IDs, and tags 16–63 are local references with ID = tag − 16.
+
+Tags 14 and 15 introduce an inline hash. Read a length symbol after the seven placement symbols. The payload length is 64 × (tag − 14) plus that symbol. Read exactly that many symbols and prepend `L2` to recover the hash. Only individual triangle meshes and previews are supported. Nested assemblies are rejected. Records are sorted before concatenation. Local references need a shared loader, and their data is never in the string.
+
+ Decode each center coordinate as (s − 31) / 62 with s ≤ 62. Decode each extent as s / 63 with s ≥ 1. Normalize the combined bounding box before quantizing and sort the encoded records lexicographically by ASCII value. Generate each part separately, translate it to its center and concatenate the triangles. Overlapping surfaces remain separate.
+
+## Projected UV chart
+
+After `L2-`, read one projection symbol and four ordered endpoints U0, U1, V0, V1. The projection symbol modulo six selects XY, YX, XZ, ZX, YZ or ZY. Symbols 0–5 use endpoints divided by 63. Symbols 6–11 represent tiled UVs as (endpoint − 32) / 4, clamped on encoding to [−8, 7.75]. Other symbols are reserved. Prepend `L2` to the rest to recover a self-contained preview. Linearly map each projected axis from the decoded bounds to its corresponding endpoints.
 
 ## Embedded mesh
 
-The marker `L28` is followed by unpadded base64url bytes. Read the first byte as flags.
+The marker `L28` (XYZ) or `L29` (XYZ with UVs) is followed by unpadded base64url bytes. Read the first byte as flags.
 
 | Bits | Field |
 | --- | --- |
@@ -62,6 +70,6 @@ The marker `L28` is followed by unpadded base64url bytes. Read the first byte as
 | 4–6 | Topology in order from 0 to 7. Triangles, triangle strip, triangle fan, quads, points, lines, line strip, line loop |
 | 7 | Raw DEFLATE compression of the remaining bytes |
 
-The body uses little-endian values. With implicit indices the body consists of XYZ triples. With explicit indices it holds a uint32 vertex count followed by XYZ triples and then the indices. Each index must be in range. Expanded bodies are limited to 1 MiB.
+The body uses little-endian values. The body contains XYZ triples followed in UV mode by a separate array of UV pairs in the same numeric type. With explicit indices, prefix the body with a uint32 vertex count and append the indices after all attributes. Each index must be in range. Expanded bodies are limited to 1 MiB.
 
 Use the narrowest lossless coordinate type and index width for the vertex table. Compression must strictly shorten the body. Include all header and encoding overhead when comparing the final lengths. Ties keep the preview. The general encoder and decoder use native compression streams. The synchronous preview functions never write or accept these packets.

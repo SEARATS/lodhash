@@ -10,7 +10,7 @@ The middle jet is **24 characters**.
 L2DS6A1ShScZyQRrnSNUrTij
 ```
 
-LodHash takes inspiration from [BlurHash](https://blurha.sh/). It stores a few cosine coefficients for curves describing the shape. A simpler object can fit in a five-character primitive code.
+Pack a preview from shapes and locally available meshes, or let the encoder fit one. A single shape fits in five characters. Curved surfaces can also use compact cosine profiles inspired by [BlurHash](https://blurha.sh/).
 
 **Small meshes can be embedded losslessly.** The encoder compares the final string lengths of the preview, packed geometry and compressed geometry. It embeds the mesh only when strictly shorter. Set `previewOnly: true` to keep original vertices and indices local.
 
@@ -19,6 +19,46 @@ LodHash takes inspiration from [BlurHash](https://blurha.sh/). It stores a few c
 Clone the repository and run `node demo/server.js`. Open [the viewer](http://127.0.0.1:4173) and drag either model to rotate both. **Bands** controls how much shape information the hash stores. **Detail** changes the number of triangles generated from the same hash. Select **Assembly** to see three primitives sharing one hash.
 
 The library and demo have no dependencies. Run `node --test` for the tests. Developed with Node.js 24.
+
+## Pack a preview from parts
+
+A packet can combine built-in shapes, local assets and other individual LodHashes. The viewer supplies local assets by numeric ID. Only the ID and placement go into the packet. The same ID loads once per decode, even when placed several times.
+
+![Three boxes, a projected checkerboard, and two instances of a local jet on a platform](demo/packing.png)
+
+```js
+import { pack, unpack, decode } from "./index.js";
+import { jet } from "./demo/models.js";
+
+const hash = pack([
+  { type: "box", size: [1.9, 0.12, 2.1] },
+  { type: "ref", id: 1, center: [0, 0.4, -0.55], size: [1, 0.27, 0.88] },
+  { type: "ref", id: 1, center: [0, 0.4,  0.55], size: [1, 0.27, 0.88] },
+]);
+
+console.log(hash.length); // 24
+console.log(unpack(hash)); // placements only
+const mesh = await decode(hash, {
+  load(id) {
+    if (id === 1) return { positions: jet() };
+    throw new Error("Unknown local ID");
+  },
+});
+```
+
+Local IDs run from 0 to 47. Both ends need the same ID mapping. A loader may return a triangle mesh or a promise for one. Mixed packets return `ranges` with the starting index and count for each part in decoded order. Use `{ type: "inline", hash, center, size }` to carry an individual triangle mesh or preview instead. Nested assemblies are unsupported.
+
+Select **Local parts** in the demo to try the loader. For arbitrary input geometry, `encodePreview(positions, { strategy: "primitives", maxParts: 3 })` fits up to three shapes without storing cosine coefficients. It tries recognizable shapes and separated parts first, then splits the silhouette into boxes. The fit is coarse but bounded by the part budget.
+
+## UVs
+
+Pass `uvs` alongside `indices`, with one U,V pair per position. Select **UV grid** to inspect the mapping. The decoder returns `uvs` and `uvMode` when UVs are present.
+
+| Mode | What survives |
+| --- | --- |
+| `exact` | Embedded geometry preserves the submitted UV pairs. The size comparison includes their bytes. |
+| `projected` | A six-character chart stores the projection axes, orientation and UV bounds. It approximates one planar region. Separate islands, seams and arbitrary rotations are lost. |
+| `per-part` | Assemblies use the UVs supplied by each loaded mesh. If any part has UVs, untextured parts get a planar mapping along their two largest axes. |
 
 ## Encode a mesh
 
@@ -32,7 +72,7 @@ const { positions, indices, kind, topology } = await decode(hash, { detail: 24 }
 
 Pass flat XYZ coordinates, optionally with `{ indices }`. The default topology is `triangles`. The other options are `points`, `lines`, `line-strip`, `line-loop`, `triangle-strip`, `triangle-fan` and `quads`.
 
-When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle preview data exclusively.
+When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle self-contained previews. Use asynchronous `decode` for loaded or inline parts.
 
 Select **Triangle** in the viewer to try the shortcut. At six bands it fits in 17 characters instead of the 30-character cosine preview. Toggle **Preview only** to compare.
 
@@ -64,7 +104,7 @@ The mesh encoder tries a single primitive first. For triangle lists it also look
 
 ## Where it loses detail
 
-Previews use normalized bounds. Keep the source transform and scale separately. Profiles can join disconnected pieces and fill holes. Small features, such as the jet's engines, may disappear. A room can collapse to its exterior box. Materials, texture coordinates and animation are omitted. Keep a separate digest for exact identity because different shapes can have the same preview.
+Previews use normalized bounds. Keep the source transform and scale separately. Profiles can join disconnected pieces and fill holes. Small features, such as the jet's engines, may disappear. A room can collapse to its exterior box. Materials, textures and animation stay outside the hash. Keep a separate digest for exact identity because different shapes can have the same preview.
 
 ## Test models
 

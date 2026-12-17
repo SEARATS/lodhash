@@ -1,6 +1,6 @@
 // Orthographic software renderer for the demo. Both panels use the same camera.
 export function render(mesh, width, height, yaw, pitch, color) {
-  const { positions, indices } = mesh;
+  const { positions, indices, uvs } = mesh;
   const min = [Infinity, Infinity, Infinity],
     max = min.map(() => -Infinity);
   for (let i = 0; i < positions.length; i++) {
@@ -8,7 +8,9 @@ export function render(mesh, width, height, yaw, pitch, color) {
     max[i % 3] = Math.max(max[i % 3], positions[i]);
   }
   const center = min.map((v, i) => (v + max[i]) / 2);
-  const scale = (0.77 * Math.min(width, height)) / Math.max(...max.map((v, i) => v - min[i]));
+  const scale =
+    ((mesh.kind === "assembly" ? 0.63 : 0.77) * Math.min(width, height)) /
+    Math.max(...max.map((v, i) => v - min[i]));
   const cy = Math.cos(yaw),
     sy = Math.sin(yaw);
   const cp = Math.cos(pitch),
@@ -29,7 +31,9 @@ export function render(mesh, width, height, yaw, pitch, color) {
   const pixels = new Uint8ClampedArray(width * height * 4);
   const depth = new Float32Array(width * height).fill(-Infinity);
   for (let i = 0; i < (indices?.length ?? screen.length); i += 3) {
-    const [a, b, c] = [0, 1, 2].map((j) => screen[indices ? indices[i + j] : i + j]);
+    const ids = [0, 1, 2].map((j) => (indices ? indices[i + j] : i + j));
+    const [a, b, c] = ids.map((j) => screen[j]);
+    const [ia, ib, ic] = ids.map((j) => j * 2);
     const [ux, uy, uz] = b.map((q, k) => q - a[k]);
     const [vx, vy, vz] = c.map((q, k) => q - a[k]);
     const nx = uy * vz - uz * vy,
@@ -54,9 +58,15 @@ export function render(mesh, width, height, yaw, pitch, color) {
         const d = a[2] + s * uz + t * vz;
         if (d <= depth[at]) continue;
         depth[at] = d;
-        pixels[4 * at] = rgb[0];
-        pixels[4 * at + 1] = rgb[1];
-        pixels[4 * at + 2] = rgb[2];
+        let shade = 1;
+        if (uvs) {
+          const u = uvs[ia] * (1 - s - t) + uvs[ib] * s + uvs[ic] * t;
+          const v = uvs[ia + 1] * (1 - s - t) + uvs[ib + 1] * s + uvs[ic + 1] * t;
+          if ((Math.floor(10 * u + 1e-6) + Math.floor(10 * v + 1e-6)) & 1) shade = 0.48;
+        }
+        pixels[4 * at] = rgb[0] * shade;
+        pixels[4 * at + 1] = rgb[1] * shade;
+        pixels[4 * at + 2] = rgb[2] * shade;
         pixels[4 * at + 3] = 255;
       }
   }
