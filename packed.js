@@ -1,5 +1,24 @@
-// A zero first dimension terminates preview decoding. The rest of the string
-// carries the source mesh, either verbatim or as a zlib stream.
+// A dedicated header terminates preview decoding before aspect or curve data.
+export const marker = "L28";
+const topologies = [
+  "triangles",
+  "triangle-strip",
+  "triangle-fan",
+  "quads",
+  "points",
+  "lines",
+  "line-strip",
+  "line-loop",
+];
+function stringify(bytes) {
+  return (
+    marker +
+    btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "")
+  );
+}
 const maxBytes = 1 << 20;
 const xyzBytes = [1, 4, 8];
 const indexBytes = [0, 1, 2, 4];
@@ -27,12 +46,14 @@ async function transform(bytes, stream, limit) {
   return output;
 }
 
-export async function tryPacked(positions, indices, budget) {
+export async function tryPacked(positions, { indices, topology = "triangles" }, length) {
+  // The header, flags and base64 expansion all count toward the strict limit.
+  const budget = Math.floor(((length - marker.length - 1) * 3) / 4) - 1;
   const vertices = positions.length / 3;
   const indexType = !indices ? 0 : vertices <= 256 ? 1 : vertices <= 65536 ? 2 : 3;
   const indexSize = indexBytes[indexType];
   const overhead = indices ? 4 + indices.length * indexSize : 0;
-  if (budget < 11 || positions.length + overhead > maxBytes) return null;
+  if (budget < 3 || positions.length + overhead > maxBytes) return null;
 
   // Use the narrowest exact coordinate type. No quantization in this branch.
   let type = 0;
@@ -70,23 +91,30 @@ export async function tryPacked(positions, indices, budget) {
 
   const compressed = await transform(
     bytes,
-    new CompressionStream("deflate"),
-    Math.min(budget - 2, bytes.length - 1)
+    new CompressionStream("deflate-raw"),
+    Math.min(budget, bytes.length - 1)
   );
-  if (!compressed && bytes.length + 2 > budget) return null;
-  const flags = type | (indexType << 2) | (compressed ? 128 : 0);
-  return new Uint8Array([0, flags, ...(compressed ?? bytes)]);
+  if (!compressed && bytes.length > budget) return null;
+  const flags =
+    type | (indexType << 2) | (topologies.indexOf(topology) << 4) | (compressed ? 128 : 0);
+  return stringify([flags, ...(compressed ?? bytes)]);
 }
 
-export async function readPacked(packet) {
-  const flags = packet[1];
+export async function readPacked(hash, layouts) {
+  if (hash.length > 69 || !/^L28[\w-]+$/.test(hash)) throw new RangeError("Invalid packet");
+  const text = hash.slice(marker.length).replaceAll("-", "+").replaceAll("_", "/");
+  const packet = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  if (stringify(packet) !== hash) throw new RangeError("Invalid packed encoding");
+  const flags = packet[0];
+  const topology = topologies[(flags >> 4) & 7];
+  const [arity, stride] = layouts[topology];
   const type = flags & 3;
   const step = xyzBytes[type];
   const indexSize = indexBytes[(flags >> 2) & 3];
-  if (!step || flags & 0x70) throw new RangeError("Invalid mesh flags");
-  let data = packet.subarray(2);
+  if (!step) throw new RangeError("Invalid mesh flags");
+  let data = packet.subarray(1);
   if (flags & 128) {
-    data = await transform(data, new DecompressionStream("deflate"), maxBytes);
+    data = await transform(data, new DecompressionStream("deflate-raw"), maxBytes);
     if (!data) throw new RangeError("Packed mesh exceeds size limit");
   }
   const view = new DataView(data.buffer, data.byteOffset, data.length);
@@ -98,10 +126,10 @@ export async function readPacked(packet) {
     !Number.isInteger(vertices) ||
     vertices < 1 ||
     !Number.isInteger(count) ||
-    count < 3 ||
-    count % 3
+    count < arity ||
+    (count - arity) % stride
   )
-    throw new RangeError("Invalid triangle data");
+    throw new RangeError("Invalid mesh data");
 
   const positions = type === 2 ? new Float64Array(3 * vertices) : new Float32Array(3 * vertices);
   for (let i = 0; i < positions.length; i++) {
@@ -120,5 +148,5 @@ export async function readPacked(packet) {
     if (indices[i] >= vertices) throw new RangeError("Invalid vertex index");
     offset += indexSize;
   }
-  return { kind: "mesh", positions, indices };
+  return { kind: "mesh", topology, positions, indices };
 }

@@ -1,51 +1,82 @@
 # LodHash
 
-Show a rotatable 3D preview before the full asset arrives. LodHash turns a triangle mesh into a short URL-safe string. A viewer can reconstruct positions and triangle indices from that string alone.
+A short string that decodes into a rotatable 3D placeholder. Show a shape while the real mesh loads, then swap in the asset when it arrives.
 
-![A procedural jet and two decoded previews. The 16-cell preview uses 75 characters and the 32-cell preview uses 199.](demo/comparison.png)
+![A procedural jet followed by previews decoded from 24 and 36 characters](demo/comparison.png)
 
-The 16-cell jet above fits in this string.
+The middle jet is **24 characters**.
 
 ```text
-lh1_EAUP_v____7_MPAA4EKIMcb5Z4whhAAEAAeAA8AB4ABwAHyA_-D__P___8dx4AD4AP6A_wA
+L2DS6A1ShScZyQRrnSNUrTij
 ```
+
+LodHash takes inspiration from [BlurHash](https://blurha.sh/). It stores a few cosine coefficients for curves describing the shape. A simpler object can fit in a five-character primitive code.
+
+**Small meshes can be embedded losslessly.** The encoder compares the final string lengths of the preview, packed geometry and compressed geometry. It embeds the mesh only when strictly shorter. Set `previewOnly: true` to keep original vertices and indices local.
 
 ## Try it
 
-Run `node demo/server.js` from a checkout and open [the local viewer](http://127.0.0.1:4173). Drag either model to rotate both. Change the grid resolution, or switch to **Triangle** and toggle **Preview only** to see the size decision.
+Clone the repository and run `node demo/server.js`. Open [the viewer](http://127.0.0.1:4173) and drag either model to rotate both. **Bands** controls how much shape information the hash stores. **Detail** changes the number of triangles generated from the same hash. Select **Assembly** to see three primitives sharing one hash.
 
-Run `node --test` for the tests. The library and demo use native JavaScript modules and browser compression streams. No install step is needed. Tested on Node.js 24.
+The library and demo have no dependencies. Run `node --test` for the tests. Developed with Node.js 24.
 
-## Encode and decode
+## Encode a mesh
 
 ```js
 import { encode, decode } from "./index.js";
+import { jet } from "./demo/models.js";
 
-const positions = new Float32Array([0, 0, 0,  1, 0, 0,  0, 1, 1]);
-const hash = await encode(positions, { resolution: 16 });
-const result = await decode(hash);
-
-console.log(hash);        // lh1_AAAAAAABAAAAAQE
-console.log(result.kind); // mesh
+const hash = await encode(jet(), { bands: 6 });
+const { positions, indices, kind, topology } = await decode(hash, { detail: 24 });
 ```
 
-Pass flat XYZ coordinates. For indexed meshes, pass `{ indices, resolution }` as the second argument. Otherwise every three vertices form one triangle. Resolution sets the longest grid dimension, from 1 to 64 cells, and defaults to 16.
+Pass flat XYZ coordinates, optionally with `{ indices }`. The default topology is `triangles`. The other options are `points`, `lines`, `line-strip`, `line-loop`, `triangle-strip`, `triangle-fan` and `quads`.
 
-| Decoded kind | What the viewer receives |
-| --- | --- |
-| `preview` | An approximate surface centered at the origin, with its longest dimension scaled to one unit |
-| `mesh` | Original coordinate values and triangle order, in source space |
+When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle preview data exclusively.
 
-Both paths return typed arrays named `positions` and `indices`. Keep the original transform and bounds separately if the preview has to line up with other objects.
+Select **Triangle** in the viewer to try the shortcut. At six bands it fits in 17 characters instead of the 30-character cosine preview. Toggle **Preview only** to compare.
 
-**By default a hash can contain the original geometry.** Set `previewOnly: true` when the source geometry must stay local. Neither path includes materials, UVs, textures, normals or animation.
+| Encoding | Characters |
+| --- | ---: |
+| Single primitive | 5 |
+| Two primitives | 17 |
+| Three primitives | 24 |
+| Cosine curves at the default six bands | 18, 24 or 30 |
 
-## How it works
+Use 3–16 bands per curve and a decode detail of 8–64. More bands can capture finer changes in width and height. Higher detail makes a smoother surface without increasing the hash size.
 
-1. Project the triangles onto the XY, YZ and ZX planes. Store the three silhouettes as packed bits or runs, whichever fits in fewer bytes.
-2. Compare that preview against the original coordinates and indices packed losslessly, with and without DEFLATE. Count the headers too. If the mesh is strictly smaller, a zero marker tells the decoder to read it directly. Ties keep the preview.
-3. For a preview, keep the grid cells visible in all three silhouettes. Merge neighboring exposed faces into rectangles and return triangles for rendering.
+## Compose a preview
 
-A larger grid sharpens edges. It cannot recover cavities hidden in every view. Thin surfaces gain thickness, and separate parts can appear joined. Two meshes can share the same preview, so keep a separate content digest for exact cache identity.
+```js
+import { encodePrimitives, decode } from "./index.js";
 
-The [version 1 format](FORMAT.md) is experimental. All examples are generated from [procedural geometry](demo/models.js).
+const hash = encodePrimitives([
+  { type: "cylinder", size: [2, 1, 2], center: [0, -0.5, 0] },
+  { type: "sphere", size: [1.3, 1.3, 1.3], center: [0, 0.5, 0] },
+  { type: "cone", size: [1, 1, 1], center: [0, 1.45, 0] },
+]);
+const { parts, positions, indices } = await decode(hash);
+```
+
+Use up to ten boxes, spheres, ellipsoids, cylinders, cones or tori. Sizes are full XYZ extents. Cylinders, cones and tori accept an `axis` of `"x"`, `"y"` or `"z"` (default Y). Set `flip: true` to reverse a cone. The decoder returns spheres as equal-axis ellipsoids.
+
+The mesh encoder tries a single primitive first. For triangle lists it also looks for separated parts along the longest axis. If each part matches a primitive and the combined string is shorter, it uses that assembly. Use explicit primitives for overlapping parts.
+
+## Where it loses detail
+
+Previews use normalized bounds. Keep the source transform and scale separately. Profiles can join disconnected pieces and fill holes. Small features, such as the jet's engines, may disappear. A room can collapse to its exterior box. Materials, texture coordinates and animation are omitted. Keep a separate digest for exact identity because different shapes can have the same preview.
+
+## Test models
+
+The optional [downloader](scripts/models.js) covers the [common 3D test model list](https://en.wikipedia.org/wiki/List_of_common_3D_test_models). It verifies SHA-256 checksums and keeps downloads under the Git-ignored `models/` directory. Source URLs are pinned in the [manifest](scripts/sources.js). Some files are reduced or converted versions.
+
+```sh
+node scripts/models.js --list
+node scripts/models.js bunny teapot
+node scripts/models.js
+node scripts/check-models.js
+```
+
+Run the last command after the full download. It checks each local mesh and prints lengths without saving any preview hashes. Twelve models download automatically. The [Digital Michelangelo Project](https://graphics.stanford.edu/projects/mich/3Darchive.html) handles access to David. The [Phlegmatic Dragon](https://www.dcgi.fel.cvut.cz/eg07/index.php?page=dragon) has no verified download in the manifest. Check each source's usage terms before sharing assets.
+
+See the [experimental L2 format](FORMAT.md) for implementation details.

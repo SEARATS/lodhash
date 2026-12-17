@@ -4,8 +4,10 @@ import { readFile } from "node:fs/promises";
 const files = new Set([
   "/index.js",
   "/format.js",
-  "/surface.js",
   "/packed.js",
+  "/surface.js",
+  "/spectrum.js",
+  "/primitives.js",
   "/demo/index.html",
   "/demo/models.js",
   "/demo/render.js",
