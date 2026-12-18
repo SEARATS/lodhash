@@ -1,3 +1,4 @@
+import { isContour } from "./contour.js";
 import { isDecimated } from "./decimate.js";
 import { alphabet, isAssembly } from "./format.js";
 
@@ -69,16 +70,18 @@ export function chart(hash, positions, indices, uvs) {
 }
 
 export function readChart(hash) {
+  const base = "L2" + hash.slice(8);
+  const limit = isAssembly(base) ? 262 : isContour(base) ? 256 : isDecimated(base) ? 128 : 79;
   if (
     hash.length < 11 ||
-    hash.length > (isAssembly("L2" + hash.slice(8)) ? 262 : isDecimated("L2" + hash.slice(8)) ? 128 : 79) ||
+    hash.length > limit ||
     !/^L2-[\w-]+$/.test(hash)
   )
     throw new RangeError("Invalid UV chart");
   const [tag, ...coords] = Array.from(hash.slice(3, 8), (c) => alphabet.indexOf(c));
   if (tag >= 12 || hash[8] === "-") throw new RangeError("Invalid UV chart");
   const bounds = coords.map((v) => (tag >= 6 ? (v - 32) / 4 : v / 63));
-  return { base: "L2" + hash.slice(8), axes: planes[tag % 6], bounds };
+  return { base, axes: planes[tag % 6], bounds };
 }
 
 export function projectUVs(positions, { axes, bounds }) {

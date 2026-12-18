@@ -82,13 +82,17 @@ export function readDecimated(hash, normalized = false) {
     rows.push([x, a, b, c, d]);
   }
   if (rows[0][0] !== 0 || last !== grid - 1) throw new RangeError("Incomplete contour");
+  return rings(rows, size, axis, section, grid);
+}
+
+export function rings(rows, size, axis, section, grid, end = grid - 1) {
   const steps = rows.length - 1;
   return loft(axis, section === 1 ? 8 : 4, steps, (t, theta) => {
     const [x, a, b, c, d] = rows[Math.round(t * steps)];
     const angle = section === 2 ? theta + Math.PI / 4 : theta;
     const scale = section === 2 ? Math.SQRT2 : 1;
     return [
-      (x / (grid - 1) - 0.5) * size[axis],
+      (x / end - 0.5) * size[axis],
       ((a + b + (b - a) * scale * Math.cos(angle)) / (2 * grid) - 0.5) * size[(axis + 1) % 3],
       ((c + d + (d - c) * scale * Math.sin(angle)) / (2 * grid) - 0.5) * size[(axis + 2) % 3],
     ];

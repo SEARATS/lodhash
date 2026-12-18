@@ -16,12 +16,14 @@ export interface EncodeOptions extends PackOptions {
   topology?: Topology;
   /** Cosine terms per curve, 3–16. Defaults to 6. */
   bands?: number;
-  /** Try decimated contours under this total character cap (64–128, auto only). */
+  /** Try decimated contours under this total character cap (64–256, auto only). */
   maxChars?: number;
+  /** Try mirrored contours for approximately symmetric triangles. Default true. */
+  symmetry?: boolean;
   previewOnly?: boolean;
   /** One UV pair per position. Previews approximate a single chart. */
   uvs?: ArrayLike<number>;
-  /** Auto chooses a single primitive only if its silhouette score beats the profile. */
+  /** Auto compares cosine and primitive fits, plus contours when budgeted. */
   strategy?: "auto" | "primitives" | "hybrid";
   /** Upper bound for automatic primitive fitting, 1–10. */
   maxParts?: number;
@@ -49,14 +51,14 @@ export interface Primitive {
   flip?: boolean;
 }
 export interface PreviewComparison {
-  cosine: { hash: string; overlap: number };
-  primitive: { hash: string; overlap: number };
-  decimated?: { hash: string; overlap: number };
+  cosine: { hash: string; overlap: number; score?: number };
+  primitive: { hash: string; overlap: number; score?: number };
+  decimated?: { hash: string; overlap: number; score?: number; symmetry?: number };
   winner: "cosine" | "primitive" | "decimated";
 }
 export function comparePreview(
   positions: ArrayLike<number>,
-  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs" | "maxChars">
+  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs" | "maxChars" | "symmetry">
 ): PreviewComparison;
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
@@ -88,7 +90,7 @@ export type Preview =
   | Assembly
   | (Triangles & { uvMode?: "projected" } & (
         | { kind: "spectrum" }
-        | { kind: "decimated" }
+        | { kind: "decimated"; symmetry?: number }
         | { kind: "primitives"; parts: Primitive[] }
       ));
 export type Assembly = Triangles & {

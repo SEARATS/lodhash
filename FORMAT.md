@@ -101,7 +101,21 @@ Use the narrowest lossless coordinate type and index width for the vertex table.
 
 ## Budgeted contours
 
-Pass `maxChars` from 64 through 128 to `encodePreview` in automatic mode to try an additional lossy representation. The limit includes the optional six-symbol UV chart. A smaller shape may finish early. The encoder compares all three sweep axes against the existing cosine and primitive candidates using the same three-view silhouette score. The contour must strictly improve the score to win. Omit the budget to keep the original behavior.
+Pass `maxChars` from 64 through 256 to `encodePreview` in automatic mode. This limit includes the optional six-symbol UV chart. A simple shape may finish early. Omitting the budget keeps the original primitive and cosine selection.
+
+For triangle surfaces with three nonzero extents, the encoder samples nearest and farthest depths on three orthogonal 96 × 96 grids. Each occupied ray in the union contributes one possible point. A ray missing on either mesh scores zero. A shared ray scores one minus the sum of the two endpoint errors in grid units divided by 96, with each error capped at 24. The `score` field averages these values. The separate `overlap` field measures silhouette IoU. A penalty of 0.00008 per character favors shorter contours in close calls. These measures can miss interiors and subpixel features.
+
+A reflection score of at least 0.88 makes an axis eligible for folding. The encoder tests both full and folded contours. Set `symmetry: false` to disable folding. Decoded contours expose a `symmetry` mask where X, Y and Z use bits 1, 2 and 4 respectively. This is a rendering approximation, never an identity test.
+
+### 96-cell packets
+
+Extended codes 30 through 38 after `L2R` use the same section and axis convention as below, subtracting 30. After the three extent symbols come two symbols for flags and station count. The low three flag bits are the reflection mask. The high three bits select a single optional tapered protrusion (0 absent, 1–3 positive X/Y/Z, 4–6 negative X/Y/Z).
+
+Pack consecutive fields most significant bit first into six-bit symbols, padding the last symbol on the right with zeroes. Station indices use seven bits from 0 through 95 or six bits from 0 through 47 for a folded sweep. Both endpoints are required and indices strictly increase. Each transverse interval uses two seven-bit coordinates in [0,96]. A reflected interval uses a single six-bit radius about 48. Reflect longitudinal records in reverse order around 47.5 before joining the rings.
+
+A protrusion adds nine symbols after the padded stream. These give its base height from the opposite face and two rectangles of four bounds each (base and tip), all in units of 1/63. This lets a narrow feature extend beyond the main contour without stretching the entire cross section.
+
+### 48-cell packets
 
 Extended codes 21 through 29 after `L2R` represent decimated contours. Subtract 21, then divide by three. The quotient selects a diamond, octagonal or rectangular cross section. The remainder selects its axis. Three symbols give the X, Y and Z extents in units of 1/63. The largest is 63.
 
