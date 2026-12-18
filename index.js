@@ -1,3 +1,6 @@
+import { decimate, isDecimated, readDecimated } from "./decimate.js";
+import { agreement, depthViews } from "./depth.js";
+import { contour, isContour, peaks, readContour, sections } from "./contour.js";
 import { fitRegions } from "./boxes.js";
 import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
 import { parse, header, single, precisionOf, isAssembly } from "./format.js";
@@ -120,11 +123,72 @@ function compareFits(masks, size, bands, flatAxis) {
   return { cosine, primitive, winner };
 }
 
-// Both candidates are self-contained previews, including the optional UV chart.
+// Evaluate the actual decoded geometry in the input coordinate frame. Depth
+// views retain front and back distances as well as silhouette coverage.
+function fitSurfaces(result, source, size, budget, allowMirror, rankPreview) {
+  const views = depthViews(source, size);
+  const score = hash => agreement(views, depthViews(decodePreview(hash), size));
+  for (const fit of [result.cosine, result.primitive]) Object.assign(fit, score(fit.hash));
+  result.winner = result.primitive.score > result.cosine.score ? "primitive" : "cosine";
+  if (!rankPreview && result[result.winner].score === 1) return;
+
+  let flags = 0;
+  if (allowMirror) {
+    for (let i = 0; i < 3; i++)
+      if (agreement(views, views, i).score >= 0.88) flags |= 1 << i;
+  }
+  // A small size preference breaks near ties without forcing approximate
+  // symmetry onto a mesh whose asymmetric details matter.
+  const extras = [undefined, ...peaks(views)];
+  const seen = new Set();
+  const rank = fit => fit.score - fit.hash.length * 0.00008;
+  const contours = [];
+  for (let axis = 0; axis < 3; axis++) {
+    for (const trim of [0, 0.08]) {
+      const rows = sections(views, axis, trim);
+      for (const mask of flags ? [0, flags] : [0]) {
+        for (const peak of extras) {
+          for (const hash of contour(rows, size, axis, mask, budget, peak)) {
+            if (seen.has(hash)) continue;
+            seen.add(hash);
+            const fit = { hash, ...score(hash), symmetry: mask };
+            contours.push(fit);
+          }
+        }
+      }
+    }
+  }
+  // Only run expensive caller-supplied metrics on the best few contours.
+  // A custom rank replaces the size preference as well as the depth score.
+  contours.sort((a, b) => rank(b) - rank(a));
+  if (!rankPreview) {
+    result.decimated = contours[0];
+    if (rank(result.decimated) > rank(result[result.winner])) result.winner = "decimated";
+    return;
+  }
+  function evaluate({ hash, overlap, score }) {
+    const value = rankPreview({ hash, overlap, score });
+    if (!Number.isFinite(value)) throw new RangeError("Expected a finite preview rank");
+    return value;
+  }
+  const cosine = evaluate(result.cosine), primitive = evaluate(result.primitive);
+  result.winner = primitive > cosine ? "primitive" : "cosine";
+  let best = -Infinity;
+  for (const fit of contours.slice(0, 4)) {
+    const value = evaluate(fit);
+    if (value > best) {
+      best = value;
+      result.decimated = fit;
+    }
+  }
+  if (best > Math.max(cosine, primitive)) result.winner = "decimated";
+}
+
+// All candidates are self-contained previews, including the optional UV chart.
 export function comparePreview(positions, options = {}) {
   const result = encodeInput(positions, { ...options, strategy: "auto" }, true, true);
   if (options.uvs !== undefined)
-    for (const candidate of [result.cosine, result.primitive])
+    for (const candidate of [result.cosine, result.primitive, result.decimated].filter(Boolean))
       candidate.hash = chart(candidate.hash, positions, options.indices, options.uvs);
   return result;
 }
@@ -219,11 +283,13 @@ export function encodePreview(positions, options = {}) {
 
 function encodeInput(
   positions,
-  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits },
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits, maxChars, uvs, symmetry = true, rankPreview },
   split,
   compare = false
 ) {
   const precision = precisionOf(bits);
+  if (maxChars !== undefined && (strategy !== "auto" || !Number.isInteger(maxChars) || maxChars < 64 || maxChars > 256))
+    throw new RangeError("Expected an automatic preview budget of 64 to 256 characters");
   if (
     !["auto", "primitives", "hybrid"].includes(strategy) ||
     !Number.isInteger(maxParts) ||
@@ -249,7 +315,9 @@ function encodeInput(
   const size = span.map((x) => Math.max(1 / 63, x / longest));
   const masks = Array.from({ length: 3 }, () => new Uint8Array(grid * grid));
   const p = new Float64Array(9);
+  const triangles = maxChars && arity >= 3 ? [] : undefined;
   function draw(i, j = i, k = j) {
+    if (triangles) triangles.push(indices ? indices[i] : i, indices ? indices[j] : j, indices ? indices[k] : k);
     const order = [i, j, k];
     for (let t = 0; t < 3; t++) {
       const index = indices ? indices[order[t]] : order[t];
@@ -271,7 +339,22 @@ function encodeInput(
   if (topology === "line-loop") draw(count - 1, 0);
   if (strategy === "auto" && split) {
     const flatAxis = span.filter((x) => x === 0).length === 1 ? span.indexOf(0) : -1;
-    const result = compareFits(masks, size, bands, flatAxis);
+    const budget = maxChars === undefined ? undefined : maxChars - (uvs === undefined ? 0 : 6);
+    const result = compareFits(masks, size, budget ? Math.min(bands, Math.floor((budget - 6) / 4)) : bands, flatAxis);
+    if (triangles && flatAxis === -1) {
+      const centered = Float32Array.from(positions, (x, i) =>
+        (x - min[i % 3] - span[i % 3] / 2) / longest);
+      fitSurfaces(result, { positions: centered, indices: triangles }, size, budget, symmetry, rankPreview);
+    } else if (budget && flatAxis === -1 && (compare || result[result.winner].overlap < 1)) {
+      for (let axis = 0; axis < 3; axis++) {
+        const hash = decimate(masks, size, axis, Math.min(budget, uvs === undefined ? 128 : 122));
+        const score = overlap(masks, projectMesh(readDecimated(hash, true), unit));
+        const best = result.decimated;
+        if (!best || score > best.overlap || (score === best.overlap && hash.length < best.hash.length))
+          result.decimated = { hash, overlap: score };
+      }
+      if (result.decimated.overlap > result[result.winner].overlap) result.winner = "decimated";
+    }
     return compare ? result : result[result.winner].hash;
   }
   if (strategy !== "auto" && span.filter((x) => x === 0).length === 1) {
@@ -334,6 +417,10 @@ export function decodePreview(hash, options = {}) {
     const mesh = decodePreview(map.base, options);
     return { ...mesh, uvs: projectUVs(mesh.positions, map), uvMode: "projected" };
   }
+  if (isContour(hash))
+    return { kind: "decimated", topology: "triangles", ...readContour(hash) };
+  if (isDecimated(hash))
+    return { kind: "decimated", topology: "triangles", ...readDecimated(hash) };
   const data = parse(hash);
   if (data.weights)
     return { kind: "spectrum", topology: "triangles", ...reconstruct(data, detail) };

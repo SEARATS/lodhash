@@ -98,3 +98,27 @@ The marker `L28` (XYZ) or `L29` (XYZ with UVs) is followed by unpadded base64url
 The body uses little-endian values. The body contains XYZ triples followed in UV mode by a separate array of UV pairs in the same numeric type. With explicit indices, prefix the body with a uint32 vertex count and append the indices after all attributes. Each index must be in range. Expanded bodies are limited to 1 MiB.
 
 Use the narrowest lossless coordinate type and index width for the vertex table. Compression must strictly shorten the body. Include all header and encoding overhead when comparing the final lengths. Ties keep the preview. The general encoder and decoder use native compression streams. The synchronous preview functions never write or accept these packets.
+
+## Budgeted contours
+
+Pass `maxChars` from 64 through 256 to `encodePreview` in automatic mode. This limit includes the optional six-symbol UV chart. A simple shape may finish early. Omitting the budget keeps the original primitive and cosine selection.
+
+For triangle surfaces with three nonzero extents, the encoder samples nearest and farthest depths on three orthogonal 96 × 96 grids. Each occupied ray in the union contributes one possible point. A ray missing on either mesh scores zero. A shared ray scores one minus the sum of the two endpoint errors in grid units divided by 96, with each error capped at 24. The `score` field averages these values. The separate `overlap` field measures silhouette IoU. A penalty of 0.00008 per character favors shorter contours in close calls. These measures can miss interiors and subpixel features.
+
+For budgeted 3D triangles, an optional synchronous `rankPreview` callback can re-rank the cosine, primitive and up to four highest-ranked contour fits. It receives a geometry-only `hash`, silhouette `overlap` and depth `score` for each. The highest finite return value wins, including any size preference the caller wants. The encoder attaches the optional chart afterwards. This affects selection only and leaves the packet and reported depth scores unchanged.
+
+A reflection score of at least 0.88 makes an axis eligible for folding. The encoder tests both full and folded contours. Set `symmetry: false` to disable folding. Decoded contours expose a `symmetry` mask where X, Y and Z use bits 1, 2 and 4 respectively. This is a rendering approximation, never an identity test.
+
+### 96-cell packets
+
+Extended codes 30 through 38 after `L2R` use the same section and axis convention as below, subtracting 30. After the three extent symbols come two symbols for flags and station count. The low three flag bits are the reflection mask. The high three bits select a single optional tapered protrusion (0 absent, 1–3 positive X/Y/Z, 4–6 negative X/Y/Z).
+
+Pack consecutive fields most significant bit first into six-bit symbols, padding the last symbol on the right with zeroes. Station indices use seven bits from 0 through 95 or six bits from 0 through 47 for a folded sweep. Both endpoints are required and indices strictly increase. Each transverse interval uses two seven-bit coordinates in [0,96]. A reflected interval uses a single six-bit radius about 48. Reflect longitudinal records in reverse order around 47.5 before joining the rings.
+
+A protrusion adds nine symbols after the padded stream. These give its base height from the opposite face and two rectangles of four bounds each (base and tip), all in units of 1/63. This lets a narrow feature extend beyond the main contour without stretching the entire cross section.
+
+### 48-cell packets
+
+Extended codes 21 through 29 after `L2R` represent decimated contours. Subtract 21, then divide by three. The quotient selects a diamond, octagonal or rectangular cross section. The remainder selects its axis. Three symbols give the X, Y and Z extents in units of 1/63. The largest is 63.
+
+Each subsequent five-symbol record gives a station index from 0 to 47 and two inclusive lower and exclusive upper bounds on the other axes, in cyclic order on a 48-cell grid. The first station is 0, the last is 47 and indices strictly increase. Keep splitting the segment with the largest linear interpolation error until the error is at most one cell or the next station would exceed the budget. The decoder joins successive rings and caps both ends. The resulting mesh can bridge gaps between disconnected components. No source vertices or triangle indices are stored.
