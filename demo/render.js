@@ -8,9 +8,7 @@ export function render(mesh, width, height, yaw, pitch, color) {
     max[i % 3] = Math.max(max[i % 3], positions[i]);
   }
   const center = min.map((v, i) => (v + max[i]) / 2);
-  const scale =
-    ((mesh.kind === "assembly" ? 0.63 : 0.77) * Math.min(width, height)) /
-    Math.max(...max.map((v, i) => v - min[i]));
+  const scale = (0.74 * Math.min(width, height)) / Math.max(...max.map((v, i) => v - min[i]));
   const cy = Math.cos(yaw),
     sy = Math.sin(yaw);
   const cp = Math.cos(pitch),

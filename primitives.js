@@ -121,45 +121,59 @@ export function fitFlat(mask) {
   if (error < grid * grid * 0.07) return "circle";
 }
 
+// Keep unit meshes private. Every output receives its own transformed arrays.
+const templates = new Map();
+function template({ type, axis, flip }, n) {
+  if (type === "plane" || type === "box") n = 8;
+  const key = [type, axis, flip, n].join("/");
+  if (templates.has(key)) return templates.get(key);
+  const mesh = buildTemplate(type, axis, flip, n);
+  if (templates.size >= 32) templates.delete(templates.keys().next().value);
+  templates.set(key, mesh);
+  return mesh;
+}
+function buildTemplate(type, axis, flip, n) {
+  const a = axis ? axes.indexOf(axis) : 1;
+  const round = type === "ellipsoid" || type === "torus";
+  const segments = type === "box" ? 4 : n;
+  return type === "icosphere"
+    ? icosphere(n)
+    : flatTypes.includes(type)
+    ? planar(type, a, n)
+    : loft(
+        a,
+        segments,
+        round ? Math.ceil(n / 2) : 1,
+        (t, angle) => {
+          if (type === "box") {
+            return [
+              t - 0.5,
+              Math.sign(Math.cos(angle + Math.PI / 4)) * 0.5,
+              Math.sign(Math.sin(angle + Math.PI / 4)) * 0.5,
+            ];
+          }
+          let h = t - 0.5,
+            r = 0.5;
+          if (type === "ellipsoid") {
+            h = -Math.cos(Math.PI * t) * 0.5;
+            r = Math.sin(Math.PI * t) * 0.5;
+          }
+          if (type === "torus") {
+            h = Math.sin(2 * Math.PI * t) * 0.5;
+            r = 0.375 + 0.125 * Math.cos(2 * Math.PI * t);
+          }
+          if (type === "cone") r = (flip ? t : 1 - t) * 0.5;
+          return [h, r * Math.cos(angle), r * Math.sin(angle)];
+        },
+        type === "torus"
+      );
+}
 export function primitiveMesh(parts, n) {
   const positions = [],
     indices = [];
-  for (const { type, axis, flip, size, center } of parts) {
-    const a = axis ? axes.indexOf(axis) : 1;
-    const round = type === "ellipsoid" || type === "torus";
-    const segments = type === "box" ? 4 : n;
-    const mesh =
-      type === "icosphere"
-        ? icosphere(n)
-        : flatTypes.includes(type)
-        ? planar(type, a, n)
-        : loft(
-            a,
-            segments,
-            round ? Math.ceil(n / 2) : 1,
-            (t, angle) => {
-              if (type === "box") {
-                return [
-                  t - 0.5,
-                  Math.sign(Math.cos(angle + Math.PI / 4)) * 0.5,
-                  Math.sign(Math.sin(angle + Math.PI / 4)) * 0.5,
-                ];
-              }
-              let h = t - 0.5,
-                r = 0.5;
-              if (type === "ellipsoid") {
-                h = -Math.cos(Math.PI * t) * 0.5;
-                r = Math.sin(Math.PI * t) * 0.5;
-              }
-              if (type === "torus") {
-                h = Math.sin(2 * Math.PI * t) * 0.5;
-                r = 0.375 + 0.125 * Math.cos(2 * Math.PI * t);
-              }
-              if (type === "cone") r = (flip ? t : 1 - t) * 0.5;
-              return [h, r * Math.cos(angle), r * Math.sin(angle)];
-            },
-            type === "torus"
-          );
+  for (const part of parts) {
+    const { center, size } = part;
+    const mesh = template(part, n);
     const base = positions.length / 3;
     mesh.positions.forEach((v, i) => positions.push(v * size[i % 3] + center[i % 3]));
     for (const i of mesh.indices) indices.push(i + base);

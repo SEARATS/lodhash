@@ -1,6 +1,6 @@
 import { fitRegions } from "./boxes.js";
 import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
-import { parse, header, precisionOf, isAssembly } from "./format.js";
+import { parse, header, single, precisionOf, isAssembly } from "./format.js";
 import { grid, spectrum, reconstruct } from "./spectrum.js";
 import { fit, fitFlat, primitiveMesh } from "./primitives.js";
 import { assemble, place, pack, unpack } from "./records.js";
@@ -62,6 +62,73 @@ function project(p, u, v, width, height, bits, offset) {
   }
 }
 
+function projectMesh({ positions, indices }, size) {
+  const views = Array.from({ length: 3 }, () => new Uint8Array(grid * grid));
+  const p = new Float64Array(9);
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let j = 0; j < 9; j++) {
+      const a = j % 3;
+      const x = positions[indices[i + Math.floor(j / 3)] * 3 + a];
+      p[j] = grid * Math.max(0, Math.min(1, x / size[a] + 0.5));
+    }
+    for (let a = 0; a < 3; a++) project(p, a, (a + 1) % 3, grid, grid, views[a], 0);
+  }
+  return views;
+}
+
+// Compare at a fixed detail so changing tessellation in the viewer cannot
+// change the selected hash. The source masks already use a unit box.
+const unit = [1, 1, 1];
+const primitiveViews = new Map();
+const solidIds = Array.from({ length: 15 }, (_, i) => i);
+
+function overlap(masks, views) {
+  let intersection = 0,
+    union = 0;
+  for (let a = 0; a < 3; a++) {
+    const source = masks[a],
+      candidate = views[a];
+    for (let i = 0; i < source.length; i++) {
+      intersection += source[i] & candidate[i];
+      union += source[i] | candidate[i];
+    }
+  }
+  return union ? intersection / union : 0;
+}
+
+function compareFits(masks, size, bands, flatAxis) {
+  const hash = spectrum(masks, size, bands);
+  const profile = parse(hash);
+  const cosine = {
+    hash,
+    overlap: overlap(masks, projectMesh(reconstruct({ ...profile, size: unit }, 24), unit)),
+  };
+  let primitive;
+  // Axis and flip are part of the ID. A grid has the same outline as a plane.
+  const candidates = flatAxis === -1 ? solidIds : [15 + flatAxis, 21 + flatAxis];
+  for (const id of candidates) {
+    if (!primitiveViews.has(id)) {
+      const dimensions = unit.map((v, i) => (i === flatAxis ? 0 : v));
+      const mesh = decodePreview(single(id, dimensions));
+      primitiveViews.set(id, projectMesh(mesh, unit));
+    }
+    const score = overlap(masks, primitiveViews.get(id));
+    if (!primitive || score > primitive.overlap)
+      primitive = { hash: single(id, size), overlap: score };
+  }
+  const winner = primitive.overlap > cosine.overlap ? "primitive" : "cosine";
+  return { cosine, primitive, winner };
+}
+
+// Both candidates are self-contained previews, including the optional UV chart.
+export function comparePreview(positions, options = {}) {
+  const result = encodeInput(positions, { ...options, strategy: "auto" }, true, true);
+  if (options.uvs !== undefined)
+    for (const candidate of [result.cosine, result.primitive])
+      candidate.hash = chart(candidate.hash, positions, options.indices, options.uvs);
+  return result;
+}
+
 // Score the actual quantized placements in three views. Trials often move
 // a single part, so rasterize each distinct placement just once per fit.
 function silhouetteScore(masks, size) {
@@ -72,16 +139,7 @@ function silhouetteScore(masks, size) {
     const profiles = new Map();
     if (part.type === "inline") profiles.set(part.hash, reconstruct(parse(part.hash), 12));
     const { positions, indices } = place([part], 12, profiles);
-    const views = masks.map(() => new Uint8Array(grid * grid));
-    const p = new Float64Array(9);
-    for (let i = 0; i < indices.length; i += 3) {
-      for (let j = 0; j < 9; j++) {
-        const a = j % 3;
-        const x = positions[indices[i + Math.floor(j / 3)] * 3 + a];
-        p[j] = grid * Math.max(0, Math.min(1, x / size[a] + 0.5));
-      }
-      for (let a = 0; a < 3; a++) project(p, a, (a + 1) % 3, grid, grid, views[a], 0);
-    }
+    const views = projectMesh({ positions, indices }, size);
     cache.set(key, views);
     return views;
   }
@@ -162,7 +220,8 @@ export function encodePreview(positions, options = {}) {
 function encodeInput(
   positions,
   { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits },
-  split
+  split,
+  compare = false
 ) {
   const precision = precisionOf(bits);
   if (
@@ -210,6 +269,11 @@ function encodeInput(
     }
   }
   if (topology === "line-loop") draw(count - 1, 0);
+  if (strategy === "auto" && split) {
+    const flatAxis = span.filter((x) => x === 0).length === 1 ? span.indexOf(0) : -1;
+    const result = compareFits(masks, size, bands, flatAxis);
+    return compare ? result : result[result.winner].hash;
+  }
   if (strategy !== "auto" && span.filter((x) => x === 0).length === 1) {
     const normal = span.indexOf(0);
     const flat = fitFlat(masks[(normal + 1) % 3]);
@@ -223,11 +287,8 @@ function encodeInput(
       bands,
       score: silhouetteScore(masks, size),
     });
-  const hash =
-    strategy === "primitives"
-      ? fitRegions(masks, size, maxParts, precision)
-      : spectrum(masks, size, bands);
-  if (topology === "triangles") {
+  const hash = fitRegions(masks, size, maxParts, precision);
+  if (topology === "triangles" && size.includes(1)) {
     const axis = size.indexOf(1);
     return (
       fitParts(
@@ -238,7 +299,7 @@ function encodeInput(
         count,
         min[axis],
         longest,
-        strategy === "primitives" ? 4 + (1 + precision) * maxParts : hash.length,
+        4 + (1 + precision) * maxParts,
         precision
       ) ?? hash
     );

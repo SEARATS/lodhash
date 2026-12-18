@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encodePreview as encode, decodePreview as decode, encodePrimitives } from "../index.js";
+import {
+  comparePreview,
+  encodePreview as encode,
+  decodePreview as decode,
+  encodePrimitives,
+} from "../index.js";
 import { models } from "../demo/models.js";
 
 function check(mesh) {
@@ -74,7 +79,12 @@ test("single primitives auto-fit from indexed geometry", () => {
       const mesh = decode(h);
       assert.equal(h.length, 5);
       check(mesh);
-      assert.equal(encode(mesh.positions, { indices: mesh.indices }), h);
+      const candidate = comparePreview(mesh.positions, { indices: mesh.indices });
+      assert.equal(candidate.primitive.hash, h);
+      assert.equal(
+        encode(mesh.positions, { indices: mesh.indices }),
+        candidate[candidate.winner].hash
+      );
     }
   }
 });
@@ -89,7 +99,9 @@ test("multiple parts are canonical and preserve relative placement", () => {
   assert.equal(encodePrimitives(parts.slice().reverse()), h);
   const mesh = decode(h);
   assert.equal(mesh.parts.length, 2);
-  assert.equal(encode(mesh.positions, { indices: mesh.indices }), h);
+  assert.equal(encode(mesh.positions, { indices: mesh.indices, strategy: "primitives" }), h);
+  const automatic = decode(encode(mesh.positions, { indices: mesh.indices }));
+  assert.ok(automatic.kind === "spectrum" || automatic.parts.length === 1);
   check(mesh);
   const compound = encodePrimitives([...parts, { type: "cone", flip: true, axis: "z" }]);
   assert.equal(compound.length, 18);
@@ -112,7 +124,12 @@ test("all input topologies accept indexed and sequential geometry", () => {
     const indices = Array.from({ length: list.length / 3 }, (_, i) => i);
     const h = encode(list, { topology });
     assert.equal(encode(p, { topology, indices }), h);
-    check(decode(h, { detail: 8 }));
+    const mesh = decode(h, { detail: 8 });
+    if (mesh.parts?.[0].type === "plane") {
+      assert.equal(mesh.parts[0].axis, "z");
+      assert.equal(mesh.indices.length, 6);
+      assert.ok(mesh.positions.every((v, i) => i % 3 !== 2 || v === 0));
+    } else check(mesh);
   }
   assert.equal(encode(p, { topology: "quads" }), encode(p, { indices: [0, 1, 2, 0, 2, 3] }));
 });

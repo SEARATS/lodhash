@@ -12,12 +12,13 @@ const files = new Set([
   "/spectrum.js",
   "/primitives.js",
   "/demo/index.html",
+  "/demo/compare.html",
   "/demo/models.js",
   "/demo/render.js",
 ]);
 const port = Number(process.env.PORT ?? 4173);
 createServer(async (req, res) => {
-  const path = req.url === "/" ? "/demo/index.html" : req.url;
+  const path = req.url === "/" ? "/demo/compare.html" : req.url;
   if (!files.has(path)) return res.writeHead(404).end();
   try {
     const data = await readFile(new URL(".." + path, import.meta.url));

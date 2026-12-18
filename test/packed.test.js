@@ -53,7 +53,8 @@ test("baked inputs preserve topology", async () => {
     "triangle-fan",
     "quads",
   ]) {
-    const p = [0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1];
+    // Irregular points avoid an accidental five-character primitive match.
+    const p = [0, 0, 0, 5, 1, 2, 2, 6, 2, 1, 1, 5];
     const h = await encode(p, { topology, bands: 16 });
     const m = await decode(h);
     assert.equal(m.kind, "mesh");

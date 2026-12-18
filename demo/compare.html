@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LodHash · Preview comparison</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px system-ui, sans-serif;
+      background: #0c121a;
+      color: #eff4fc;
+      --mint: #76e7c8;
+      --line: #2b3a4b;
+      --sub: #afc2dc;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      max-width: 1330px;
+      margin: auto;
+      padding: clamp(18px, 4vw, 56px);
+    }
+    header,
+    nav,
+    section,
+    footer,
+    figcaption,
+    aside {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    header {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 20px;
+    }
+    h1 {
+      font-size: 25px;
+      letter-spacing: -0.6px;
+      margin: 0;
+    }
+    a,
+    small,
+    p,
+    nav,
+    aside {
+      color: var(--sub);
+    }
+    a {
+      text-underline-offset: 4px;
+    }
+    nav {
+      margin: 28px 0 22px;
+    }
+    button,
+    select {
+      border: 1px solid #3e5065;
+      border-radius: 7px;
+      padding: 9px 14px;
+      background: #192636;
+      color: #eff4fc;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: var(--mint);
+    }
+    label {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    input {
+      accent-color: var(--mint);
+      max-width: 28vw;
+    }
+    output {
+      min-width: 2ch;
+      font-variant-numeric: tabular-nums;
+      color: #eff4fc;
+    }
+    section {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    figure {
+      margin: 0;
+      background: #131e2b;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    figure.selected {
+      border-color: var(--mint);
+    }
+    figcaption {
+      font-weight: 600;
+      font-size: 1.05rem;
+      padding: 18px 18px 0;
+      gap: 4px;
+    }
+    figcaption small {
+      font-size: 0.86rem;
+      color: var(--mint);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    aside {
+      padding: 14px 18px;
+      background: #192636;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.94rem;
+      gap: 6px;
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 1;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+      background: radial-gradient(ellipse at center, #1e2c3c, transparent 70%);
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    p {
+      font-size: 0.94rem;
+      line-height: 1.6;
+    }
+    footer {
+      margin-top: 22px;
+      padding: 16px 20px;
+      border-radius: 10px;
+      background: #172433;
+    }
+    code {
+      color: var(--mint);
+      overflow-wrap: anywhere;
+      font-size: 1.03rem;
+      user-select: all;
+    }
+    @media (max-width: 800px) {
+      section {
+        grid-template-columns: 1fr;
+      }
+      canvas {
+        height: 265px;
+        object-fit: contain;
+      }
+      label {
+        font-size: 0.94rem;
+      }
+    }
+  </style>
+  <header>
+    <h1>LodHash <span style="color: var(--sub); font-weight: 400"> / Preview comparison</span></h1>
+    <a href="/demo/index.html">Manual controls</a>
+  </header>
+  <nav>
+    <label
+      >Model
+      <select id="model"></select
+    ></label>
+    <label
+      >Cosine bands <input id="bands" type="range" min="3" max="16" value="6" /><output
+        id="num"
+      ></output
+    ></label>
+    <label
+      >Detail <input id="detail" type="range" min="8" max="64" value="24" /><output
+        id="level"
+      ></output
+    ></label>
+    <button id="reset">Reset view</button>
+  </nav>
+  <section>
+    <figure>
+      <figcaption>Original</figcaption>
+      <canvas width="720" height="720" tabindex="0" aria-label="Original mesh"></canvas>
+      <aside id="source"></aside>
+    </figure>
+    <figure id="cosine">
+      <figcaption>Cosine profile <small></small></figcaption>
+      <canvas width="720" height="720" tabindex="0" aria-label="Cosine mesh"></canvas>
+      <aside></aside>
+    </figure>
+    <figure id="primitive">
+      <figcaption><span id="shape"></span><small></small></figcaption>
+      <canvas width="720" height="720" tabindex="0" aria-label="Primitive mesh"></canvas>
+      <aside></aside>
+    </figure>
+  </section>
+  <footer>
+    <strong id="choice"></strong><code id="hash"></code><button id="copy">Copy hash</button>
+  </footer>
+  <p>
+    Drag any model or use the arrow keys to orbit all three. The scores measure silhouette overlap
+    across three axis views at detail 24. A primitive wins only with a higher score. Detail changes
+    the rendered mesh without changing the hash.
+  </p>
+  <script type="module">
+    import { comparePreview, decodePreview } from "/index.js";
+    import { models } from "/demo/models.js";
+    import { render } from "/demo/render.js";
+    const get = (id) => document.getElementById(id),
+      canvases = [...document.querySelectorAll("canvas")];
+    const colors = [
+      [191, 213, 242],
+      [88, 219, 184],
+      [247, 177, 98],
+    ];
+    let yaw,
+      pitch,
+      frame,
+      result,
+      meshes = [];
+    function draw() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() =>
+        canvases.forEach((canvas, i) => {
+          const pixels = render(meshes[i], canvas.width, canvas.height, yaw, pitch, colors[i]);
+          canvas
+            .getContext("2d")
+            .putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+        })
+      );
+    }
+    function reset() {
+      yaw = -0.58;
+      pitch = get("model").value === "Ship" ? 0.36 : 0.57;
+      draw();
+    }
+    function tessellate() {
+      const detail = +get("detail").value;
+      get("level").textContent = detail;
+      meshes[1] = decodePreview(result.cosine.hash, { detail });
+      meshes[2] = decodePreview(result.primitive.hash, { detail });
+      draw();
+    }
+    function compare() {
+      const bands = +get("bands").value;
+      get("num").textContent = bands;
+      meshes[0] = { positions: models[get("model").value]() };
+      result = comparePreview(meshes[0].positions, { bands });
+      tessellate();
+      const part = meshes[2].parts[0];
+      const name =
+        part.type[0].toUpperCase() +
+        part.type.slice(1) +
+        (part.axis ? " · " + part.axis.toUpperCase() : "");
+      get("shape").textContent = name;
+      get("source").textContent = (meshes[0].positions.length / 9).toLocaleString() + " triangles";
+      for (const key of ["cosine", "primitive"]) {
+        const selected = key === result.winner;
+        const card = get(key),
+          { hash, overlap } = result[key];
+        card.classList.toggle("selected", selected);
+        card.querySelector("small").textContent = selected ? "Selected" : "";
+        card.querySelector("aside").textContent =
+          (100 * overlap).toFixed(2) + "% overlap · " + hash.length + " characters";
+      }
+      get("choice").textContent = result.winner === "primitive" ? name : "Cosine profile";
+      get("hash").textContent = result[result.winner].hash;
+      get("copy").textContent = "Copy hash";
+    }
+    for (const name of Object.keys(models)) get("model").add(new Option(name, name));
+    get("model").onchange = () => {
+      reset();
+      compare();
+    };
+    get("bands").oninput = compare;
+    get("detail").oninput = tessellate;
+    get("reset").onclick = reset;
+    get("copy").onclick = async () => {
+      const code = get("hash");
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        get("copy").textContent = "Copied";
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        get("copy").textContent = "Press Ctrl+C";
+      }
+    };
+    for (const canvas of canvases) {
+      canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+      canvas.onpointermove = (e) => {
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          yaw += e.movementX * 0.009;
+          pitch += e.movementY * 0.009;
+          draw();
+        }
+      };
+      canvas.onkeydown = (e) => {
+        if (!e.key.startsWith("Arrow")) return;
+        e.preventDefault();
+        yaw += 0.08 * ((e.key === "ArrowRight") - (e.key === "ArrowLeft"));
+        pitch += 0.08 * ((e.key === "ArrowDown") - (e.key === "ArrowUp"));
+        draw();
+      };
+    }
+    reset();
+    compare();
+  </script>
+</html>
