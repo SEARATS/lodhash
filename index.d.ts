@@ -19,6 +19,7 @@ export interface EncodeOptions extends PackOptions {
   previewOnly?: boolean;
   /** One UV pair per position. Previews approximate a single chart. */
   uvs?: ArrayLike<number>;
+  /** Auto chooses a single primitive only if its silhouette score beats the profile. */
   strategy?: "auto" | "primitives" | "hybrid";
   /** Upper bound for automatic primitive fitting, 1–10. */
   maxParts?: number;
@@ -45,6 +46,15 @@ export interface Primitive {
   /** Cone points toward the negative end of its axis. */
   flip?: boolean;
 }
+export interface PreviewComparison {
+  cosine: { hash: string; overlap: number };
+  primitive: { hash: string; overlap: number };
+  winner: "cosine" | "primitive";
+}
+export function comparePreview(
+  positions: ArrayLike<number>,
+  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs">
+): PreviewComparison;
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
 export function encodePrimitives(parts: readonly Primitive[], options?: PackOptions): string;

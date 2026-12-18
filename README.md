@@ -16,7 +16,7 @@ Pack a preview from shapes and locally available meshes, or let the encoder fit 
 
 ## Try it
 
-Clone the repository and run `node demo/server.js`. Open [the viewer](http://127.0.0.1:4173) and drag either model to rotate both. **Bands** controls how much shape information the hash stores. **Detail** changes the number of triangles generated from the same hash. Select **Assembly** to see three primitives sharing one hash.
+Clone the repository and run `node demo/server.js`. Open [the comparison viewer](http://127.0.0.1:4173) to see the original, the cosine profile and the best single primitive. Drag any model to rotate all three. **Cosine bands** controls the hash size. **Detail** changes tessellation without changing the hash. [Manual controls](http://127.0.0.1:4173/demo/index.html) include the assembly, local loader and UV examples.
 
 The library and demo have no dependencies. Run `node --test` for the tests. Developed with Node.js 24.
 
@@ -48,7 +48,7 @@ const mesh = await decode(hash, {
 
 Local IDs run from 0 to 47. Both ends need the same ID mapping. A loader may return a triangle mesh or a promise for one. Mixed packets return `ranges` with the starting index and count for each part in decoded order. Use `{ type: "inline", hash, center, size }` to carry an individual triangle mesh or preview instead. Nested assemblies are unsupported.
 
-Select **Local parts** in the demo to try the loader. For arbitrary input geometry, `encodePreview(positions, { strategy: "primitives", maxParts: 3 })` fits up to three shapes without storing cosine coefficients. The fitter checks for recognizable shapes and separated parts. For a more complex mesh, it intersects three silhouettes, divides the occupied space along any of the three axes and scores boxes, ellipsoids, cylinders, cones and tori against each region. The temporary grid stays in the encoder.
+Select **Local parts** in the manual viewer to try the loader. For arbitrary input geometry, `encodePreview(positions, { strategy: "primitives", maxParts: 3 })` fits up to three shapes without storing cosine coefficients. The fitter checks for recognizable shapes and separated parts. For a more complex mesh, it intersects three silhouettes, divides the occupied space along any of the three axes and scores boxes, ellipsoids, cylinders, cones and tori against each region. The temporary grid stays in the encoder.
 
 ## Choose a precision
 
@@ -79,7 +79,7 @@ Four bits is the default for placements. At two or three bits, thin features can
 
 ## Combine profiles and primitives
 
-Select **Combined** in the viewer to fit one curved body and a few simpler parts. The **Parts** slider includes the body. To try this in code, use the following options with `encodePreview` or `encode`.
+Select **Combined** in the manual viewer to fit one curved body and a few simpler parts. The **Parts** slider includes the body. To try this in code, use the following options with `encodePreview` or `encode`.
 
 ```js
 const hash = encodePreview(positions, {
@@ -118,7 +118,7 @@ Pass flat XYZ coordinates, optionally with `{ indices }`. The default topology i
 
 When `kind` is `mesh`, the decoder returns the original coordinates and topology. For `spectrum` and `primitives`, it generates normalized indexed triangles. All paths return typed arrays. The synchronous `encodePreview` and `decodePreview` functions handle self-contained previews. Use asynchronous `decode` for local references and embedded geometry.
 
-Select **Triangle** in the viewer to try the shortcut. At six bands it fits in 17 characters instead of the 30-character cosine preview. Toggle **Preview only** to compare.
+Select **Triangle** in the manual viewer to try the shortcut. At six bands it fits in 17 characters instead of the 30-character cosine preview. Toggle **Preview only** to compare.
 
 | Encoding | Characters |
 | --- | ---: |
@@ -146,7 +146,15 @@ Combine up to ten shapes. Use `box` or `cube`, `ellipsoid` or its aliases `spher
 
 For a plane, grid or filled circle, the axis is the normal and its extent is zero. Detail controls grid subdivisions and icosphere refinement. The automatic fitter can recognize a planar rectangle or disc in primitive mode. Specify a grid or icosphere explicitly to choose its tessellation. Use a local reference for a custom mesh such as Suzanne.
 
-The mesh encoder tries a single primitive first. For triangle lists it also looks for separated parts along the longest axis. If each part matches a primitive and the combined string is shorter, it uses that assembly. Use explicit primitives for overlapping parts.
+Automatic previews choose a cosine profile unless one primitive scores strictly higher. The score is the intersection over union of the silhouettes across three normalized 48 × 48 orthographic views at detail 24. This measures outline agreement. Internal structure and hidden surfaces can differ even at a perfect score. Multi-part and hybrid fitting remain explicit options.
+
+```js
+import { comparePreview } from "./index.js";
+
+const result = comparePreview(positions, { indices, bands: 6 });
+console.log(result.cosine.overlap, result.primitive.overlap);
+const hash = result[result.winner].hash;
+```
 
 ## Where it loses detail
 

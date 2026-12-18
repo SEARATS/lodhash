@@ -29,9 +29,13 @@ function symmetric(values) {
   return values.every((x) => Math.abs(x) <= 1 / grid);
 }
 
-function cosine(i, k, n) {
-  return Math.cos((Math.PI * (i + 0.5) * k) / n);
-}
+// Only the fixed sample grid and decoder detail sizes 8–64 are used.
+const basis = (n, offset) =>
+  Array.from({ length: 16 }, (_, k) =>
+    Float64Array.from({ length: n + 1 }, (_, i) => Math.cos((Math.PI * (i + offset) * k) / n))
+  );
+const forward = basis(grid, 0.5);
+const inverse = new Map();
 
 // DCT-II over equally spaced slices, followed by signed square-root
 // quantization to give more precision to small shape changes.
@@ -39,7 +43,7 @@ function compress(values, bands) {
   let result = "";
   for (let k = 0; k < bands; k++) {
     let sum = 0;
-    for (let i = 0; i < grid; i++) sum += values[i] * cosine(i, k, grid);
+    for (let i = 0; i < grid; i++) sum += values[i] * forward[k][i];
     const c = (sum * (k ? 2 : 1)) / grid;
     result += alphabet[31 + Math.sign(c) * Math.min(31, Math.round(31 * Math.sqrt(Math.abs(c))))];
   }
@@ -63,12 +67,14 @@ export function reconstruct({ a, flags, size, weights, section }, n) {
   const bands = weights.length / (2 + (flags & 1) + (flags >> 1));
   if (!Number.isInteger(bands) || bands < 3 || bands > 16 || weights.includes(63) || section > 3)
     throw new RangeError("Invalid spectrum");
+  if (!inverse.has(n)) inverse.set(n, basis(n, 0));
+  const table = inverse.get(n);
   let next = 0;
   function curve() {
     const values = new Float64Array(n + 1);
     for (let k = 0; k < bands; k++) {
       const q = (weights[next++] - 31) / 31;
-      for (let i = 0; i <= n; i++) values[i] += q * Math.abs(q) * Math.cos((Math.PI * i * k) / n);
+      for (let i = 0; i <= n; i++) values[i] += q * Math.abs(q) * table[k][i];
     }
     return values;
   }
