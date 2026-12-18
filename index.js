@@ -125,12 +125,12 @@ function compareFits(masks, size, bands, flatAxis) {
 
 // Evaluate the actual decoded geometry in the input coordinate frame. Depth
 // views retain front and back distances as well as silhouette coverage.
-function fitSurfaces(result, source, size, budget, allowMirror) {
+function fitSurfaces(result, source, size, budget, allowMirror, rankPreview) {
   const views = depthViews(source, size);
   const score = hash => agreement(views, depthViews(decodePreview(hash), size));
   for (const fit of [result.cosine, result.primitive]) Object.assign(fit, score(fit.hash));
   result.winner = result.primitive.score > result.cosine.score ? "primitive" : "cosine";
-  if (result[result.winner].score === 1) return;
+  if (!rankPreview && result[result.winner].score === 1) return;
 
   let flags = 0;
   if (allowMirror) {
@@ -142,6 +142,7 @@ function fitSurfaces(result, source, size, budget, allowMirror) {
   const extras = [undefined, ...peaks(views)];
   const seen = new Set();
   const rank = fit => fit.score - fit.hash.length * 0.00008;
+  const contours = [];
   for (let axis = 0; axis < 3; axis++) {
     for (const trim of [0, 0.08]) {
       const rows = sections(views, axis, trim);
@@ -151,13 +152,36 @@ function fitSurfaces(result, source, size, budget, allowMirror) {
             if (seen.has(hash)) continue;
             seen.add(hash);
             const fit = { hash, ...score(hash), symmetry: mask };
-            if (!result.decimated || rank(fit) > rank(result.decimated)) result.decimated = fit;
+            contours.push(fit);
           }
         }
       }
     }
   }
-  if (rank(result.decimated) > rank(result[result.winner])) result.winner = "decimated";
+  // Only run expensive caller-supplied metrics on the best few contours.
+  // A custom rank replaces the size preference as well as the depth score.
+  contours.sort((a, b) => rank(b) - rank(a));
+  if (!rankPreview) {
+    result.decimated = contours[0];
+    if (rank(result.decimated) > rank(result[result.winner])) result.winner = "decimated";
+    return;
+  }
+  function evaluate({ hash, overlap, score }) {
+    const value = rankPreview({ hash, overlap, score });
+    if (!Number.isFinite(value)) throw new RangeError("Expected a finite preview rank");
+    return value;
+  }
+  const cosine = evaluate(result.cosine), primitive = evaluate(result.primitive);
+  result.winner = primitive > cosine ? "primitive" : "cosine";
+  let best = -Infinity;
+  for (const fit of contours.slice(0, 4)) {
+    const value = evaluate(fit);
+    if (value > best) {
+      best = value;
+      result.decimated = fit;
+    }
+  }
+  if (best > Math.max(cosine, primitive)) result.winner = "decimated";
 }
 
 // All candidates are self-contained previews, including the optional UV chart.
@@ -259,7 +283,7 @@ export function encodePreview(positions, options = {}) {
 
 function encodeInput(
   positions,
-  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits, maxChars, uvs, symmetry = true },
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits, maxChars, uvs, symmetry = true, rankPreview },
   split,
   compare = false
 ) {
@@ -320,7 +344,7 @@ function encodeInput(
     if (triangles && flatAxis === -1) {
       const centered = Float32Array.from(positions, (x, i) =>
         (x - min[i % 3] - span[i % 3] / 2) / longest);
-      fitSurfaces(result, { positions: centered, indices: triangles }, size, budget, symmetry);
+      fitSurfaces(result, { positions: centered, indices: triangles }, size, budget, symmetry, rankPreview);
     } else if (budget && flatAxis === -1 && (compare || result[result.winner].overlap < 1)) {
       for (let axis = 0; axis < 3; axis++) {
         const hash = decimate(masks, size, axis, Math.min(budget, uvs === undefined ? 128 : 122));

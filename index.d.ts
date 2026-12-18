@@ -20,6 +20,8 @@ export interface EncodeOptions extends PackOptions {
   maxChars?: number;
   /** Try mirrored contours for approximately symmetric triangles. Default true. */
   symmetry?: boolean;
+  /** Re-rank budgeted 3D triangle finalists. Highest finite value wins. Hash excludes UVs. */
+  rankPreview?: (fit: { hash: string; overlap: number; score: number }) => number;
   previewOnly?: boolean;
   /** One UV pair per position. Previews approximate a single chart. */
   uvs?: ArrayLike<number>;
@@ -58,7 +60,7 @@ export interface PreviewComparison {
 }
 export function comparePreview(
   positions: ArrayLike<number>,
-  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs" | "maxChars" | "symmetry">
+  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs" | "maxChars" | "symmetry" | "rankPreview">
 ): PreviewComparison;
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;

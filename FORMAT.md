@@ -105,6 +105,8 @@ Pass `maxChars` from 64 through 256 to `encodePreview` in automatic mode. This l
 
 For triangle surfaces with three nonzero extents, the encoder samples nearest and farthest depths on three orthogonal 96 × 96 grids. Each occupied ray in the union contributes one possible point. A ray missing on either mesh scores zero. A shared ray scores one minus the sum of the two endpoint errors in grid units divided by 96, with each error capped at 24. The `score` field averages these values. The separate `overlap` field measures silhouette IoU. A penalty of 0.00008 per character favors shorter contours in close calls. These measures can miss interiors and subpixel features.
 
+For budgeted 3D triangles, an optional synchronous `rankPreview` callback can re-rank the cosine, primitive and up to four highest-ranked contour fits. It receives a geometry-only `hash`, silhouette `overlap` and depth `score` for each. The highest finite return value wins, including any size preference the caller wants. The encoder attaches the optional chart afterwards. This affects selection only and leaves the packet and reported depth scores unchanged.
+
 A reflection score of at least 0.88 makes an axis eligible for folding. The encoder tests both full and folded contours. Set `symmetry: false` to disable folding. Decoded contours expose a `symmetry` mask where X, Y and Z use bits 1, 2 and 4 respectively. This is a rendering approximation, never an identity test.
 
 ### 96-cell packets

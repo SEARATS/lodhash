@@ -110,3 +110,26 @@ test("a narrow peak consumes nine symbols and stays within budget", () => {
   assert.throws(() => decodePreview(hash.slice(0, -1)));
   assert.throws(() => decodePreview(hash.slice(0, -9) + "AAAAAAAAA"));
 });
+
+test("offline ranking sees a bounded shortlist before UVs are attached", () => {
+  const { positions, indices } = decodePreview(pack([{ type: "cube" }]));
+  const uvs = new Float32Array(positions.length / 3 * 2);
+  const options = { indices, maxChars: 96, uvs };
+  const visited = [];
+  const rankPreview = ({ hash, score, overlap }) => {
+    const mesh = decodePreview(hash);
+    assert.ok(!mesh.uvs);
+    assert.ok(score >= 0 && score <= overlap && overlap <= 1);
+    visited.push(hash);
+    return mesh.kind === "decimated" ? 1 : 0;
+  };
+  const result = comparePreview(positions, { ...options, rankPreview });
+  assert.equal(result.winner, "decimated");
+  assert.ok(visited.length >= 3 && visited.length <= 6);
+  assert.equal(visited.length, new Set(visited).size);
+  const hash = encodePreview(positions, { ...options, rankPreview });
+  assert.equal(hash, result.decimated.hash);
+  assert.ok(hash.length <= 96 && decodePreview(hash).uvs);
+  assert.throws(() => encodePreview(positions, { ...options, rankPreview: () => NaN }), /finite/);
+  assert.doesNotThrow(() => encodePreview(positions, { indices, rankPreview: assert.fail }));
+});
