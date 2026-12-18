@@ -2,7 +2,7 @@
 
 A short string that decodes into a rotatable 3D placeholder. Show a shape while the real mesh loads, then swap in the asset when it arrives.
 
-![A procedural jet followed by previews decoded from 24 and 36 characters](demo/comparison.png)
+![A procedural jet followed by previews decoded from 24 and 36 characters](https://raw.githubusercontent.com/SEARATS/sp-media/main/lodhash/demo/comparison.png)
 
 The middle jet is **24 characters**.
 
@@ -24,7 +24,7 @@ The library and demo have no dependencies. Run `node --test` for the tests. Deve
 
 A packet can combine built-in shapes, local assets and other individual LodHashes. The viewer supplies local assets by numeric ID. Only the ID and placement go into the packet. The same ID loads once per decode, even when placed several times.
 
-![Three boxes, a projected checkerboard, and two instances of a local jet on a platform](demo/packing.png)
+![Three boxes, a projected checkerboard, and two instances of a local jet on a platform](https://raw.githubusercontent.com/SEARATS/sp-media/main/lodhash/demo/packing.png)
 
 ```js
 import { pack, unpack, decode } from "./index.js";
