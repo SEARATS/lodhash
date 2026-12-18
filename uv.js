@@ -1,3 +1,4 @@
+import { isDecimated } from "./decimate.js";
 import { alphabet, isAssembly } from "./format.js";
 
 export const uvMarker = "L2-";
@@ -70,7 +71,7 @@ export function chart(hash, positions, indices, uvs) {
 export function readChart(hash) {
   if (
     hash.length < 11 ||
-    hash.length > (isAssembly("L2" + hash.slice(8)) ? 262 : 79) ||
+    hash.length > (isAssembly("L2" + hash.slice(8)) ? 262 : isDecimated("L2" + hash.slice(8)) ? 128 : 79) ||
     !/^L2-[\w-]+$/.test(hash)
   )
     throw new RangeError("Invalid UV chart");

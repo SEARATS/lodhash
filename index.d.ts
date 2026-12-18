@@ -16,6 +16,8 @@ export interface EncodeOptions extends PackOptions {
   topology?: Topology;
   /** Cosine terms per curve, 3–16. Defaults to 6. */
   bands?: number;
+  /** Try decimated contours under this total character cap (64–128, auto only). */
+  maxChars?: number;
   previewOnly?: boolean;
   /** One UV pair per position. Previews approximate a single chart. */
   uvs?: ArrayLike<number>;
@@ -49,11 +51,12 @@ export interface Primitive {
 export interface PreviewComparison {
   cosine: { hash: string; overlap: number };
   primitive: { hash: string; overlap: number };
-  winner: "cosine" | "primitive";
+  decimated?: { hash: string; overlap: number };
+  winner: "cosine" | "primitive" | "decimated";
 }
 export function comparePreview(
   positions: ArrayLike<number>,
-  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs">
+  options?: Pick<EncodeOptions, "indices" | "topology" | "bands" | "uvs" | "maxChars">
 ): PreviewComparison;
 export function encode(positions: ArrayLike<number>, options?: EncodeOptions): Promise<string>;
 export function encodePreview(positions: ArrayLike<number>, options?: EncodeOptions): string;
@@ -85,6 +88,7 @@ export type Preview =
   | Assembly
   | (Triangles & { uvMode?: "projected" } & (
         | { kind: "spectrum" }
+        | { kind: "decimated" }
         | { kind: "primitives"; parts: Primitive[] }
       ));
 export type Assembly = Triangles & {

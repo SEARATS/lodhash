@@ -98,3 +98,11 @@ The marker `L28` (XYZ) or `L29` (XYZ with UVs) is followed by unpadded base64url
 The body uses little-endian values. The body contains XYZ triples followed in UV mode by a separate array of UV pairs in the same numeric type. With explicit indices, prefix the body with a uint32 vertex count and append the indices after all attributes. Each index must be in range. Expanded bodies are limited to 1 MiB.
 
 Use the narrowest lossless coordinate type and index width for the vertex table. Compression must strictly shorten the body. Include all header and encoding overhead when comparing the final lengths. Ties keep the preview. The general encoder and decoder use native compression streams. The synchronous preview functions never write or accept these packets.
+
+## Budgeted contours
+
+Pass `maxChars` from 64 through 128 to `encodePreview` in automatic mode to try an additional lossy representation. The limit includes the optional six-symbol UV chart. A smaller shape may finish early. The encoder compares all three sweep axes against the existing cosine and primitive candidates using the same three-view silhouette score. The contour must strictly improve the score to win. Omit the budget to keep the original behavior.
+
+Extended codes 21 through 29 after `L2R` represent decimated contours. Subtract 21, then divide by three. The quotient selects a diamond, octagonal or rectangular cross section. The remainder selects its axis. Three symbols give the X, Y and Z extents in units of 1/63. The largest is 63.
+
+Each subsequent five-symbol record gives a station index from 0 to 47 and two inclusive lower and exclusive upper bounds on the other axes, in cyclic order on a 48-cell grid. The first station is 0, the last is 47 and indices strictly increase. Keep splitting the segment with the largest linear interpolation error until the error is at most one cell or the next station would exceed the budget. The decoder joins successive rings and caps both ends. The resulting mesh can bridge gaps between disconnected components. No source vertices or triangle indices are stored.

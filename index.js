@@ -1,3 +1,4 @@
+import { decimate, isDecimated, readDecimated } from "./decimate.js";
 import { fitRegions } from "./boxes.js";
 import { marker, uvPacket, readPacked, tryPacked } from "./packed.js";
 import { parse, header, single, precisionOf, isAssembly } from "./format.js";
@@ -124,7 +125,7 @@ function compareFits(masks, size, bands, flatAxis) {
 export function comparePreview(positions, options = {}) {
   const result = encodeInput(positions, { ...options, strategy: "auto" }, true, true);
   if (options.uvs !== undefined)
-    for (const candidate of [result.cosine, result.primitive])
+    for (const candidate of [result.cosine, result.primitive, result.decimated].filter(Boolean))
       candidate.hash = chart(candidate.hash, positions, options.indices, options.uvs);
   return result;
 }
@@ -219,11 +220,13 @@ export function encodePreview(positions, options = {}) {
 
 function encodeInput(
   positions,
-  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits },
+  { indices, topology = "triangles", bands = 6, strategy = "auto", maxParts = 3, precision: bits, maxChars, uvs },
   split,
   compare = false
 ) {
   const precision = precisionOf(bits);
+  if (maxChars !== undefined && (strategy !== "auto" || !Number.isInteger(maxChars) || maxChars < 64 || maxChars > 128))
+    throw new RangeError("Expected an automatic preview budget of 64 to 128 characters");
   if (
     !["auto", "primitives", "hybrid"].includes(strategy) ||
     !Number.isInteger(maxParts) ||
@@ -271,7 +274,18 @@ function encodeInput(
   if (topology === "line-loop") draw(count - 1, 0);
   if (strategy === "auto" && split) {
     const flatAxis = span.filter((x) => x === 0).length === 1 ? span.indexOf(0) : -1;
-    const result = compareFits(masks, size, bands, flatAxis);
+    const budget = maxChars === undefined ? undefined : maxChars - (uvs === undefined ? 0 : 6);
+    const result = compareFits(masks, size, budget ? Math.min(bands, Math.floor((budget - 6) / 4)) : bands, flatAxis);
+    if (budget && flatAxis === -1 && (compare || result[result.winner].overlap < 1)) {
+      for (let axis = 0; axis < 3; axis++) {
+        const hash = decimate(masks, size, axis, budget);
+        const score = overlap(masks, projectMesh(readDecimated(hash, true), unit));
+        const best = result.decimated;
+        if (!best || score > best.overlap || (score === best.overlap && hash.length < best.hash.length))
+          result.decimated = { hash, overlap: score };
+      }
+      if (result.decimated.overlap > result[result.winner].overlap) result.winner = "decimated";
+    }
     return compare ? result : result[result.winner].hash;
   }
   if (strategy !== "auto" && span.filter((x) => x === 0).length === 1) {
@@ -334,6 +348,8 @@ export function decodePreview(hash, options = {}) {
     const mesh = decodePreview(map.base, options);
     return { ...mesh, uvs: projectUVs(mesh.positions, map), uvMode: "projected" };
   }
+  if (isDecimated(hash))
+    return { kind: "decimated", topology: "triangles", ...readDecimated(hash) };
   const data = parse(hash);
   if (data.weights)
     return { kind: "spectrum", topology: "triangles", ...reconstruct(data, detail) };
